@@ -18,7 +18,36 @@ struct CoreChecks {
         print("PASS EDID, malformed and truncated extensions")
     }
 
+    static func checkAutomaticDrop() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for bad in ["", ".", "..", "/", "a\0b"] {
+            precondition((try? NetworkBridge.createDesktopFile(dir: folder, fileName: bad)) == nil)
+        }
+        let (first, a) = try NetworkBridge.createDesktopFile(dir: folder, fileName: "../资料.txt")
+        let (second, b) = try NetworkBridge.createDesktopFile(dir: folder, fileName: "资料.txt")
+        try a.write(contentsOf: Data([1,2,3]))
+        try a.close()
+        try b.close()
+        precondition(first.path == folder.appendingPathComponent("资料.txt").path)
+        precondition(second.path == folder.appendingPathComponent("资料 (1).txt").path)
+        precondition((try? Data(contentsOf: first)) == Data([1,2,3]))
+        precondition((try? Data(contentsOf: second)) == Data())
+        print("PASS automatic desktop files, simultaneous duplicates, empty files and invalid paths")
+    }
+
     static func checkDesktopAndMouse() {
+        for left in [true, false] {
+            for ext in [true, false] {
+                let sign: CGFloat = ext == left ? 1 : -1
+                func drag(_ dx: CGFloat) -> ScreenDrag {
+                    ScreenDrag(external: ext, externalLeft: left, dx: sign * dx, span: 160)
+                }
+                precondition(drag(-30).offset == 0 && !drag(79).swap && drag(80).swap)
+                precondition(drag(300).offset == sign * 160 && drag(300).swap)
+            }
+        }
+        print("PASS both monitors in both positions, center threshold and drag bounds")
         let main = CGRect(x: 0, y: 0, width: 1512, height: 982)
         let ext = CGRect(x: 1512, y: 0, width: 1920, height: 1080)
         func ready(_ frame: CGRect?, open: Bool = true, mirror: Bool = false, active: Bool = true, pixels: CGSize = ext.size) -> Bool {
@@ -30,6 +59,25 @@ struct CoreChecks {
         precondition(!ready(ext, active: false) && !ready(ext, pixels: .zero))
         precondition(!ready(ext.offsetBy(dx: 10, dy: 0)) && !ready(ext, open: false))
         precondition(ready(CGRect(origin: .zero, size: ext.size), open: false))
+        let left = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+        precondition(!ready(left))
+        precondition(DisplayLayoutManager.layoutIsReady(lidOpen: true, internalFrame: main, externalFrame: left,
+            active: true, mirrored: false, pixelSize: left.size, externalLeft: true))
+        precondition(InputController.crosses(main, x: 0, dx: -2, left: true))
+        precondition(!InputController.crosses(main, x: 0, dx: 2, left: true))
+        precondition(!InputController.crosses(main, x: 1511, dx: 2, left: true))
+        precondition(InputController.crosses(main, x: 1511, dx: 2, left: false))
+        precondition(MouseInventory.kind(transport: "Bluetooth Low Energy", product: "Mouse", builtIn: false) == "蓝牙")
+        precondition(MouseInventory.kind(transport: "USB", product: "Mouse 2.4 GHz", builtIn: false) == "2.4G 接收器")
+        precondition(MouseInventory.kind(transport: "USB", product: "Wired Mouse", builtIn: false) == "有线 USB")
+        precondition(MouseInventory.kind(transport: "USB", product: "Mouse", builtIn: false) == "USB · 类型未确认")
+        precondition(MouseInventory.kind(transport: "Bluetooth", product: "Trackpad", builtIn: false) == nil)
+        precondition(MouseInventory.kind(transport: "SPI", product: "Mouse", builtIn: true) == nil)
+        precondition(NetworkBridge.acknowledged(Data([6]), sent: 0, size: 0))
+        precondition(!NetworkBridge.acknowledged(nil, sent: 5, size: 5))
+        precondition(!NetworkBridge.acknowledged(Data([6]), sent: 2, size: 5))
+        precondition(!NetworkBridge.acknowledged(Data([7]), sent: 5, size: 5))
+        print("PASS reversed desktop, bidirectional edges, mouse transport and file receipts")
         print("PASS open and closed layouts, mirror, inactive, missing signal, offset")
         var mouse = RemotePointer()
         precondition(mouse.change(0, down: true) && !mouse.change(0, down: true))
@@ -58,6 +106,8 @@ struct CoreChecks {
         for size in [1, 13, stream.count] {
             let receiver = NetworkBridge()
             var seen = [String]()
+            receiver.onMouseStatus = { seen.append($0) }
+            receiver.onLayoutRequest = { seen.append($0 ? "left" : "right") }
             receiver.onPeerConnected = { _, host in seen.append(host) }
             receiver.onFocusChangeFromPeer = { host, y in
                 precondition(host == .mac && y == 0.25)
@@ -84,7 +134,7 @@ struct CoreChecks {
             for offset in stride(from: 0, to: stream.count, by: size) {
                 receiver.consume(stream.subdata(in: offset..<min(stream.count, offset + size)))
             }
-            precondition(seen == ["WIN-TEST", "focus", "down", "move", "up", "keyDown", "keyUp", "跨屏 🍎 测试", "HDMI"])
+            precondition(seen == ["WIN-TEST", "focus", "down", "move", "up", "keyDown", "keyUp", "跨屏 🍎 测试", "HDMI", "2.4G 接收器", "left"])
         }
         print("PASS Go to Swift wire format, fragmented and combined frames, drag, keys, Unicode, 64-bit DDC ID")
     }
@@ -93,8 +143,11 @@ struct CoreChecks {
         precondition(NetworkBridge.isTestMode)
         checkEDID()
         checkDesktopAndMouse()
+        try checkAutomaticDrop()
         try checkWindowsFrames()
         let app = StateCoordinator()
+        app.sendFiles([URL(fileURLWithPath: "/test")])
+        precondition(app.fileTransfer.succeeded == false && !app.fileTransfer.isActive)
         let net = app.network
         func receive(_ type: UInt8, _ text: String) async throws {
             let payload = Data(text.utf8)
@@ -103,9 +156,20 @@ struct CoreChecks {
             for byte in frame { net.consume(Data([byte])) }
             try await Task.sleep(for: .milliseconds(10))
         }
-        try await receive(1, #"{"role":"win","host":"TEST","version":"1.6.0"}"#)
+        try await receive(1, #"{"role":"win","host":"TEST","version":"1.6.3"}"#)
         precondition(app.winOnline && app.mode == .win && app.focus == .win)
         print("PASS fragmented HELLO & automatic takeover")
+        try await receive(9, "\u{1}")
+        try await receive(10, "蓝牙")
+        precondition(app.externalLeft && app.input.externalLeft && app.displayManager.externalLeft && app.winMouse == "蓝牙")
+        try await receive(9, "\u{2}")
+        try await receive(10, "bad\ninput")
+        precondition(app.externalLeft && app.winMouse == "蓝牙")
+        app.setLayout(externalLeft: false)
+        precondition(!app.externalLeft && !app.input.externalLeft && !app.displayManager.externalLeft)
+        try await receive(10, "未连接")
+        precondition(app.winOnline && app.winMouse == "未连接")
+        print("PASS remote layout, mouse disconnect, invalid frames, offline send and local layout")
         try await receive(5, #"{"focus":"mac","entryY":0.2}"#)
         precondition(app.focus == .mac)
         app.input.onCrossToWindows?(0.45)
@@ -164,13 +228,13 @@ struct CoreChecks {
         for t in 1...3 { app.simulateDisplayPoll(tick: t, ready: true) }
         precondition(app.mode == .mac && app.displayStatus.contains("未读回"))
         app.handleWindowsOffline(reason:"exit",shouldFallbackMonitor:false)
-        try await receive(1, #"{"role":"win","host":"TEST","version":"1.6.0"}"#)
+        try await receive(1, #"{"role":"win","host":"TEST","version":"1.6.3"}"#)
         precondition(app.winOnline && app.mode == .mac && app.focus == .mac)
         print("PASS accepted but unreadable HDMI, manual Mac preference on reconnect")
         try await receive(8, "win")
         app.handleWindowsOffline(reason:"exit",shouldFallbackMonitor:false)
-        precondition(!app.winOnline && app.mode == .win && app.focus == .mac)
-        try await receive(1, #"{"role":"win","host":"TEST","version":"1.6.0"}"#)
+        precondition(!app.winOnline && app.winMouse == "主机离线" && app.mode == .win && app.focus == .mac)
+        try await receive(1, #"{"role":"win","host":"TEST","version":"1.6.3"}"#)
         try await receive(6,"")
         precondition(!app.winOnline && app.mode == .mac && app.focus == .mac)
         print("PASS unknown source, tray exit, reconnect & shutdown")

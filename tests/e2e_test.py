@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-End-to-End Integration Test against the live running macOS DeskBridge v1.6.0 binary.
+End-to-End Integration Test against the live running macOS DeskBridge v1.6.3 binary.
 Verifies:
   1. UDP 47892 LAN auto-discovery
   2. Windows boot auto-takeover (Mac automatically switches to Win Mode DP 1.4 & focus=win)
@@ -47,7 +47,7 @@ def recv_frame(sock: socket.socket):
     return msg_type, payload
 
 def main():
-    print("=== DeskBridge v1.6.0 Live E2E Test Suite ===")
+    print("=== DeskBridge v1.6.3 Live E2E Test Suite ===")
 
     # 1. UDP Discovery
     u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -61,7 +61,7 @@ def main():
     # 2. TCP Connect + Win Boot Auto-Takeover (Mac must switch to mode=win, focus=win!)
     s = socket.create_connection((HOST, CTRL_PORT), timeout=5.0)
     s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-    hello = json.dumps({"role": "win", "host": "TEST-WIN-PC", "version": "1.6.0"}).encode()
+    hello = json.dumps({"role": "win", "host": "TEST-WIN-PC", "version": "1.6.3"}).encode()
     send_frame(s, 0x01, hello)
 
     got_state = None
@@ -95,7 +95,7 @@ def main():
 
     # 5. Clipboard sync Win -> Mac (verify with real pbpaste!)
     orig_clip = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
-    marker = f"DeskBridge-v1.6.0-E2E-{int(time.time())}"
+    marker = f"DeskBridge-v1.6.3-E2E-{int(time.time())}"
     send_frame(s, 0x20, marker.encode())
     time.sleep(0.5)
     mac_clip = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
@@ -107,7 +107,7 @@ def main():
     # 6. 2.5G File Transfer -> Default Destination: Desktop (2 MB binary payload + SHA-256 check)
     payload_bytes = os.urandom(2 * 1024 * 1024)
     expected_sha = hashlib.sha256(payload_bytes).hexdigest()
-    fname = "e2e_test_payload_v160_%d.bin" % time.time_ns()
+    fname = "e2e_test_payload_v163_%d.bin" % time.time_ns()
     fs = socket.create_connection((HOST, FILE_PORT), timeout=5.0)
     fhdr = json.dumps({"fileName": fname, "fileSize": len(payload_bytes)}).encode()
     fs.sendall(struct.pack(">I", len(fhdr)) + fhdr)
