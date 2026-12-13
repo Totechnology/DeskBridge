@@ -13,7 +13,7 @@ const installer = require('../lib/installer');
 const EXIT = { OK: 0, FAIL: 1, UNSUPPORTED: 2, CHECKSUM: 3, NETWORK: 4 };
 
 const HELP = `
-DeskBridge 一键安装器 1.6.0
+DeskBridge 一键安装器 1.6.3
 用法：npx -y deskbridge [命令] [选项]
 
 命令（默认 install）：
@@ -127,8 +127,8 @@ async function main() {
 
   if (opts.help) { process.stdout.write(HELP); return; }
   if (opts.cliVersion) {
-    if (opts.json) process.stdout.write(JSON.stringify({ ok: true, installer: '1.6.0', appRelease: manifest.VERSION }) + '\n');
-    else process.stdout.write('deskbridge-installer 1.6.0 (DeskBridge ' + manifest.VERSION + ')\n');
+    if (opts.json) process.stdout.write(JSON.stringify({ ok: true, installer: '1.6.3', appRelease: manifest.VERSION }) + '\n');
+    else process.stdout.write('deskbridge-installer 1.6.3 (DeskBridge ' + manifest.VERSION + ')\n');
     return;
   }
 
