@@ -1,0 +1,38 @@
+{
+  "name": "deskbridge",
+  "version": "1.6.0",
+  "description": "One-command installer for DeskBridge - share one monitor, keyboard, mouse and clipboard between macOS and Windows over LAN.",
+  "license": "MIT",
+  "author": "Gong Chenyu",
+  "homepage": "https://github.com/Totechnology/DeskBridge#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Totechnology/DeskBridge.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Totechnology/DeskBridge/issues"
+  },
+  "bin": {
+    "deskbridge": "bin/deskbridge.js"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "deskbridge",
+    "kvm",
+    "clipboard",
+    "file-transfer",
+    "installer",
+    "macos",
+    "windows"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

@@ -1,0 +1,178 @@
+import Foundation
+import CoreGraphics
+
+@main
+struct CoreChecks {
+    static func checkEDID() {
+        var edid = Data(repeating: 0, count: 256)
+        edid[1...6] = Data(repeating: 255, count: 6)
+        edid[126] = 1
+        edid[127] = 5
+        edid[128...137] = Data([2,3,10,0,0x65,3,12,0,0x20,0])
+        edid[255] = 0 &- edid[128..<255].reduce(UInt8(0), &+)
+        precondition(DDCController.parseEDID(edid)?.recommendedHDMIVCP == 18)
+        edid[132] = 0x64
+        edid[255] &+= 1
+        precondition(DDCController.parseEDID(edid)?.recommendedHDMIVCP == nil)
+        precondition(DDCController.parseEDID(Data([0])) == nil)
+        print("PASS EDID, malformed and truncated extensions")
+    }
+
+    static func checkDesktopAndMouse() {
+        let main = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let ext = CGRect(x: 1512, y: 0, width: 1920, height: 1080)
+        func ready(_ frame: CGRect?, open: Bool = true, mirror: Bool = false, active: Bool = true, pixels: CGSize = ext.size) -> Bool {
+            DisplayLayoutManager.layoutIsReady(lidOpen: open, internalFrame: open ? main : nil,
+                externalFrame: frame, active: active, mirrored: mirror, pixelSize: pixels)
+        }
+        precondition(!ready(ext, pixels: CGSize(width: 1, height: 1)))
+        precondition(ready(ext) && !ready(nil) && !ready(ext, mirror: true))
+        precondition(!ready(ext, active: false) && !ready(ext, pixels: .zero))
+        precondition(!ready(ext.offsetBy(dx: 10, dy: 0)) && !ready(ext, open: false))
+        precondition(ready(CGRect(origin: .zero, size: ext.size), open: false))
+        print("PASS open and closed layouts, mirror, inactive, missing signal, offset")
+        var mouse = RemotePointer()
+        precondition(mouse.change(0, down: true) && !mouse.change(0, down: true))
+        precondition(mouse.dragging && mouse.motion.0 == .leftMouseDragged)
+        precondition(mouse.change(1, down: true) && mouse.motion.0 == .rightMouseDragged)
+        precondition(mouse.change(1, down: false) && mouse.motion.0 == .leftMouseDragged)
+        let screens = [main, ext]
+        for i in 1...200 {
+            let pt = mouse.advance(from: mouse.position ?? CGPoint(x: 1500, y: 0), dx: 1, dy: 1, screens: screens)
+            precondition(pt == CGPoint(x: 1500 + i, y: i) && mouse.motion.0 == .leftMouseDragged)
+        }
+        print("PASS 200 continuous drag samples across screens")
+        let start = CGPoint(x: 1510, y: 70)
+        precondition(mouse.advance(from: start, dx: 15, dy: 9, screens: screens) == CGPoint(x: 1525, y: 79))
+        precondition(mouse.advance(from: start, dx: -500, dy: 1000, screens: screens) == CGPoint(x: 1010, y: 981))
+        precondition(mouse.change(0, down: false) && !mouse.dragging && mouse.motion.0 == .mouseMoved)
+        precondition(!mouse.change(0, down: false) && !mouse.change(5, down: true))
+        precondition(mouse.change(2, down: true) && mouse.motion.0 == .otherMouseDragged)
+        precondition(mouse.change(2, down: false) && !mouse.dragging)
+        print("PASS drag ownership, duplicate events, button release, multi-display bounds")
+    }
+
+    static func checkWindowsFrames() throws {
+        let path = ProcessInfo.processInfo.environment["DESKBRIDGE_WIRE_FIXTURE"]!
+        let stream = try Data(contentsOf: URL(fileURLWithPath: path))
+        for size in [1, 13, stream.count] {
+            let receiver = NetworkBridge()
+            var seen = [String]()
+            receiver.onPeerConnected = { _, host in seen.append(host) }
+            receiver.onFocusChangeFromPeer = { host, y in
+                precondition(host == .mac && y == 0.25)
+                seen.append("focus")
+            }
+            receiver.onRemoteMouseButton = { button, down in
+                precondition(button == 0)
+                seen.append(down ? "down" : "up")
+            }
+            receiver.onRemoteMouseMove = { dx, dy in
+                precondition(dx == -389 && dy == 276)
+                seen.append("move")
+            }
+            receiver.onRemoteKeyEvent = { hid, down, mods in
+                precondition(hid == 4 && mods == (down ? 3 : 0))
+                seen.append(down ? "keyDown" : "keyUp")
+            }
+            receiver.onRemoteClipboardText = { text in seen.append(text) }
+            receiver.onDDCReportFromPeer = { report in
+                precondition(report.requestID == 4294967297 && report.written == true && report.success)
+                precondition(report.beforeVCP == 15 && report.afterVCP == 18 && report.appliedVCP == 18)
+                seen.append(report.message)
+            }
+            for offset in stride(from: 0, to: stream.count, by: size) {
+                receiver.consume(stream.subdata(in: offset..<min(stream.count, offset + size)))
+            }
+            precondition(seen == ["WIN-TEST", "focus", "down", "move", "up", "keyDown", "keyUp", "跨屏 🍎 测试", "HDMI"])
+        }
+        print("PASS Go to Swift wire format, fragmented and combined frames, drag, keys, Unicode, 64-bit DDC ID")
+    }
+
+    @MainActor static func main() async throws {
+        precondition(NetworkBridge.isTestMode)
+        checkEDID()
+        checkDesktopAndMouse()
+        try checkWindowsFrames()
+        let app = StateCoordinator()
+        let net = app.network
+        func receive(_ type: UInt8, _ text: String) async throws {
+            let payload = Data(text.utf8)
+            var length = UInt32(payload.count).bigEndian
+            let frame = Data(bytes: &length, count: 4) + Data([type]) + payload
+            for byte in frame { net.consume(Data([byte])) }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try await receive(1, #"{"role":"win","host":"TEST","version":"1.6.0"}"#)
+        precondition(app.winOnline && app.mode == .win && app.focus == .win)
+        print("PASS fragmented HELLO & automatic takeover")
+        try await receive(5, #"{"focus":"mac","entryY":0.2}"#)
+        precondition(app.focus == .mac)
+        app.input.onCrossToWindows?(0.45)
+        precondition(app.focus == .win)
+        app.kvmEnabled = false
+        try await receive(5, #"{"focus":"mac","entryY":0.5}"#)
+        precondition(app.focus == .win)
+        app.kvmEnabled = true
+        app.handleLidChanged(false)
+        try await receive(5, #"{"focus":"mac","entryY":0.5}"#)
+        precondition(app.focus == .win)
+        app.handleLidChanged(true)
+        print("PASS both focus directions, KVM off & lid closed")
+        try await receive(8, "mac")
+        precondition(app.mode == .win && app.focus == .win)
+        try await receive(0x31, #"{"requestID":1,"success":true,"beforeVCP":15,"afterVCP":17,"appliedVCP":17,"message":"stale"}"#)
+        precondition(app.mode == .win)
+        try await receive(0x31, #"{"requestID":2,"success":false,"beforeVCP":15,"afterVCP":15,"appliedVCP":17,"message":"ignored"}"#)
+        precondition(app.mode == .win && app.stateBadgeText == "切换中")
+        for t in 1...28 { app.simulateDisplayPoll(tick: t, ready: true) }
+        precondition(app.mode == .win && app.focus == .win && app.displayStatus.contains("保留"))
+        try await receive(8, "mac")
+        try await receive(0x31, #"{"requestID":3,"success":true,"beforeVCP":15,"afterVCP":17,"appliedVCP":17,"message":"ok"}"#)
+        for t in 1...5 {
+            app.simulateDisplayPoll(tick: t, ready: t != 3)
+            precondition(app.mode == .win && app.focus == .win)
+        }
+        app.simulateDisplayPoll(tick: 6, ready: true)
+        precondition(app.mode == .mac && app.focus == .mac && app.displayStatus.isEmpty)
+        try await receive(5, #"{"focus":"mac","entryY":0.1}"#)
+        precondition(app.mode == .mac)
+        print("PASS stale reports, DP failure rollback & verified HDMI")
+        try await receive(8,"win")
+        try await receive(0x31, #"{"requestID":4,"success":false,"written":true,"beforeVCP":17,"afterVCP":-1,"appliedVCP":15,"message":"unknown"}"#)
+        precondition(app.mode == .win && app.displayStatus.contains("未确认"))
+        try await receive(8,"mac")
+        try await receive(0x31, #"{"requestID":5,"success":false,"written":false,"beforeVCP":-1,"afterVCP":-1,"appliedVCP":17,"message":"unreachable"}"#)
+        for t in 1...28 { app.simulateDisplayPoll(tick: t, ready: true) }
+        precondition(app.mode == .win && app.focus == .win && app.displayStatus.contains("保留"))
+        print("PASS timeout without accepted DDC writes keeps Windows control")
+        try await receive(8,"mac")
+        try await receive(0x31, #"{"requestID":6,"success":true,"beforeVCP":15,"afterVCP":17,"appliedVCP":17,"message":"ok"}"#)
+        for t in 1...28 { app.simulateDisplayPoll(tick: t, ready: false) }
+        precondition(app.mode == .win && app.focus == .win && app.displayStatus.contains("未上线"))
+        try await receive(8,"mac")
+        try await receive(0x31, #"{"requestID":7,"success":true,"beforeVCP":15,"afterVCP":17,"appliedVCP":17,"message":"ok"}"#)
+        for t in 1...28 { app.simulateDisplayPoll(tick: t, ready: t == 28) }
+        precondition(app.mode == .win && app.displayStatus.contains("未稳定"))
+        try await receive(8,"mac")
+        try await receive(0x31, #"{"requestID":8,"success":false,"beforeVCP":15,"afterVCP":18,"appliedVCP":17,"message":"other HDMI"}"#)
+        for t in 1...28 { app.simulateDisplayPoll(tick: t, ready: true, localWrite: t == 7) }
+        precondition(app.mode == .win && app.displayStatus.contains("保留"))
+        print("PASS missing desktop, last-tick hotplug and conflicting input retain Windows control")
+        try await receive(8,"mac")
+        try await receive(0x31, #"{"requestID":9,"success":false,"written":true,"beforeVCP":15,"afterVCP":-1,"appliedVCP":17,"message":"no AUX"}"#)
+        for t in 1...3 { app.simulateDisplayPoll(tick: t, ready: true) }
+        precondition(app.mode == .mac && app.displayStatus.contains("未读回"))
+        app.handleWindowsOffline(reason:"exit",shouldFallbackMonitor:false)
+        try await receive(1, #"{"role":"win","host":"TEST","version":"1.6.0"}"#)
+        precondition(app.winOnline && app.mode == .mac && app.focus == .mac)
+        print("PASS accepted but unreadable HDMI, manual Mac preference on reconnect")
+        try await receive(8, "win")
+        app.handleWindowsOffline(reason:"exit",shouldFallbackMonitor:false)
+        precondition(!app.winOnline && app.mode == .win && app.focus == .mac)
+        try await receive(1, #"{"role":"win","host":"TEST","version":"1.6.0"}"#)
+        try await receive(6,"")
+        precondition(!app.winOnline && app.mode == .mac && app.focus == .mac)
+        print("PASS unknown source, tray exit, reconnect & shutdown")
+    }
+}

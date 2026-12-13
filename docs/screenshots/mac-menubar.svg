@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="560" viewBox="0 0 820 560">
+  <rect width="820" height="560" fill="#f4f5f7"/>
+  <text x="410" y="36" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c1c1e" text-anchor="middle">macOS 菜单栏控制台 · 界面示意（依据 v1.6.0 源码还原）</text>
+
+  <!-- menu bar -->
+  <rect x="0" y="58" width="820" height="30" fill="#ffffff"/>
+  <line x1="0" y1="88" x2="820" y2="88" stroke="#d8dadd"/>
+  <text x="22" y="78" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="13" fill="#1c1c1e" font-weight="600"></text>
+  <text x="52" y="78" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="13" fill="#1c1c1e" font-weight="600">DeskBridge</text>
+  <text x="126" y="78" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="13" fill="#3c3c43">文件</text>
+  <text x="168" y="78" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="13" fill="#3c3c43">编辑</text>
+  <text x="700" y="78" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="13" fill="#1c1c1e">▣  ⇄  ◔  ⌘⇧S</text>
+
+  <!-- popover -->
+  <g transform="translate(220,104)">
+    <rect width="380" height="420" rx="14" fill="#ffffff" stroke="#c9ccd1"/>
+    <path d="M300 0 L316 -12 L332 0 Z" fill="#ffffff" stroke="#c9ccd1"/>
+    <rect x="1" y="1" width="378" height="418" rx="13" fill="#ffffff"/>
+
+    <!-- hero banner -->
+    <rect x="14" y="14" width="352" height="62" rx="10" fill="#eaf3fb" stroke="#bcd8ef"/>
+    <circle cx="28" cy="34" r="4" fill="#38bdf8"/>
+    <text x="40" y="38" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#10243a">Windows · DP 1.4</text>
+    <rect x="288" y="24" width="64" height="20" rx="5" fill="#dfe6ec"/>
+    <text x="320" y="38" font-family="ui-monospace,Menlo,monospace" font-size="11" fill="#334155" text-anchor="middle">2.14 ms</text>
+    <text x="28" y="60" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#64748b">屏盖：开盖 · 焦点：Windows 主显示器</text>
+
+    <!-- mode switcher -->
+    <rect x="14" y="86" width="352" height="50" rx="10" fill="#f1f2f4"/>
+    <rect x="18" y="90" width="170" height="42" rx="7" fill="#2563eb"/>
+    <text x="103" y="107" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">Windows 模式</text>
+    <text x="103" y="122" font-family="ui-monospace,Menlo,monospace" font-size="10" fill="#dbeafe" text-anchor="middle">DP 1.4 · 已连接</text>
+    <rect x="192" y="90" width="170" height="42" rx="7" fill="transparent"/>
+    <text x="277" y="107" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1c1c1e" text-anchor="middle">Mac 模式</text>
+    <text x="277" y="122" font-family="ui-monospace,Menlo,monospace" font-size="10" fill="#8b8b90" text-anchor="middle">HDMI 2.1</text>
+
+    <!-- status rows -->
+    <rect x="14" y="146" width="352" height="128" rx="10" fill="#fafbfc" stroke="#e3e6e9"/>
+    <g font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11">
+      <text x="26" y="170" fill="#7a7a80">屏幕布局</text>
+      <text x="354" y="170" fill="#1c1c1e" text-anchor="end" font-weight="500">左 Mac 内屏 ⇄ 右 Win 外接屏</text>
+      <line x1="20" y1="180" x2="360" y2="180" stroke="#e9ebee"/>
+      <text x="26" y="199" fill="#7a7a80">外设焦点</text>
+      <text x="354" y="199" fill="#2563eb" text-anchor="end" font-weight="500">蓝牙鼠/键盘 → Win 显示器</text>
+      <line x1="20" y1="209" x2="360" y2="209" stroke="#e9ebee"/>
+      <text x="26" y="228" fill="#7a7a80">HDMI 桌面</text>
+      <text x="354" y="228" fill="#1e7a55" text-anchor="end" font-weight="500">已激活显示</text>
+      <line x1="20" y1="238" x2="360" y2="238" stroke="#e9ebee"/>
+      <text x="26" y="257" fill="#7a7a80">关机自动回切</text>
+      <text x="354" y="257" fill="#1e7a55" text-anchor="end" font-weight="500">守护中（心跳正常）</text>
+    </g>
+
+    <!-- dropzone -->
+    <rect x="14" y="284" width="352" height="60" rx="10" fill="#f0f8fc" stroke="#7cb1d8" stroke-dasharray="5 3"/>
+    <text x="190" y="309" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#1565a8" text-anchor="middle">拖入文件直传 Windows 桌面 (2.5G)</text>
+    <text x="190" y="328" font-family="ui-monospace,Menlo,monospace" font-size="11" fill="#6b7280" text-anchor="middle">剪贴板：已同步 1,024 字节 UTF-8 文本</text>
+
+    <!-- footer -->
+    <text x="26" y="378" font-family="ui-monospace,Menlo,monospace" font-size="11" fill="#8b8b90">Win: 192.168.1.42</text>
+    <text x="354" y="378" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#1565a8" text-anchor="end">打开主控台 ↗   退出</text>
+  </g>
+</svg>

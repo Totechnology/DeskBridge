@@ -1,0 +1,34 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Swift / Go build caches
+.build/
+*.swiftmodule
+*.swiftdoc
+*.o
+*.a
+.go-cache/
+ModuleCache/
+*.syso
+
+# Local toolchains (downloaded, not source)
+.tools/
+
+# npm
+node_modules/
+*.tgz
+package-lock.json
+
+# Local release staging (published artifacts live in GitHub Releases)
+win/dist/
+mac/dist/
+release/*/verified/
+release/*/source.zip
+
+# Editor / logs
+.vscode/
+.idea/
+*.log
