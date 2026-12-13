@@ -1,3 +1,5 @@
+> **状态：已发布（2026-12-13）** — 仓库 https://github.com/Totechnology/DeskBridge ，Release https://github.com/Totechnology/DeskBridge/releases/tag/v1.6.0 。下方步骤为复现记录。
+
 # 发布检查清单（GitHub Release v1.6.0）
 
 按此顺序执行，避免漏传资产或版本不一致。
