@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 struct MenuBarPopoverView: View {
     @ObservedObject var coordinator: StateCoordinator
     @Environment(\.openWindow) private var openWindow
-    @State private var isDropTargeted = false
+
 
     private var accentColor: Color {
         coordinator.mode == .win ? Color(red: 0.22, green: 0.74, blue: 0.97) : Color(red: 0.51, green: 0.55, blue: 0.97)
@@ -51,11 +51,13 @@ struct MenuBarPopoverView: View {
 
             // 3. Explicit Status Rows
             VStack(spacing: 0) {
+                statusRow(title: "Mac 鼠标", value: coordinator.macMouse)
+                statusRow(title: "Windows 鼠标", value: coordinator.winMouse)
                 statusRow(title: "屏幕布局", value: layoutSummary)
                 Divider()
                 statusRow(
                     title: "外设焦点",
-                    value: coordinator.winOnline ? "蓝牙鼠/迈从/键盘 → \(coordinator.focus.displayName)" : "Mac 蓝牙鼠 → 本机",
+                    value: coordinator.winOnline && coordinator.kvmEnabled && coordinator.accessibilityGranted ? coordinator.focus.displayName : "独立控制",
                     valueColor: accentColor
                 )
                 Divider()
@@ -77,7 +79,7 @@ struct MenuBarPopoverView: View {
 
             // 4. 2.5G File Dropzone & Clipboard Preview
             VStack(spacing: 4) {
-                Text(coordinator.fileTransfer.isActive ? "传输中：\(coordinator.fileTransfer.fileName) (\(coordinator.fileTransfer.completedText))" : "拖入文件直传 Windows 桌面 (2.5G)")
+                Text(coordinator.fileTransfer.isActive ? "传输中：\(coordinator.fileTransfer.fileName) (\(coordinator.fileTransfer.completedText))" : "拖入文件，自动保存到 Windows 桌面")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(accentColor)
                     .lineLimit(1)
@@ -88,15 +90,7 @@ struct MenuBarPopoverView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(10)
-            .background(isDropTargeted ? accentColor.opacity(0.18) : accentColor.opacity(0.06))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(accentColor.opacity(isDropTargeted ? 0.9 : 0.45), style: StrokeStyle(lineWidth: 1, dash: [5, 3]))
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-                handleDrop(providers)
-            }
+            .background(accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
 
             // 5. Footer Actions
             HStack {
@@ -123,6 +117,7 @@ struct MenuBarPopoverView: View {
         }
         .padding(14)
         .frame(width: 380)
+        .modifier(TransferOverlay(coordinator: coordinator))
     }
 
     private func modeButton(target: DisplayMode, subtitle: String) -> some View {
@@ -166,23 +161,11 @@ struct MenuBarPopoverView: View {
     private var layoutSummary: String {
         if coordinator.mode == .mac && !coordinator.macLayoutReady { return "等待外屏" }
         switch (coordinator.mode, coordinator.lidOpen) {
-        case (.win, true): return "左 Mac 内屏 ⇄ 右 Win 外接屏"
-        case (.win, false): return "Mac 合盖 ✕ 右 Win 独占屏"
-        case (.mac, true): return "左 Mac 内屏 ⇄ 右 Mac 扩展屏"
+        case (.win, true): return coordinator.externalLeft ? "Win 外接屏 ⇄ Mac 内屏" : "Mac 内屏 ⇄ Win 外接屏"
+        case (.win, false): return "Mac 合盖 ✕ Win 独占屏"
+        case (.mac, true): return coordinator.externalLeft ? "Mac 扩展屏 ⇄ Mac 内屏" : "Mac 内屏 ⇄ Mac 扩展屏"
         case (.mac, false): return "Mac 合盖 → 外接唯一主屏"
         }
     }
 
-    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
-        for provider in providers {
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
-                    Task { @MainActor in
-                        coordinator.sendFiles([url])
-                    }
-                }
-            }
-        }
-        return true
-    }
 }

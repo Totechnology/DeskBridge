@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-/// Central 4-state coordinator & telemetry store for DeskBridge macOS v1.6.0.
+/// Central 4-state coordinator & telemetry store for DeskBridge macOS v1.6.3.
 @MainActor
 final class StateCoordinator: ObservableObject {
     private static let dpDefaultsKey = "DeskBridge.dpVCP"
@@ -9,6 +9,39 @@ final class StateCoordinator: ObservableObject {
     private static let hdmiOverriddenKey = "DeskBridge.hdmiUserOverridden"
 
     // Core 4-State Properties
+    @Published private(set) var externalLeft = false
+    @Published private(set) var macMouse = "检测中"
+    @Published private(set) var winMouse = "主机离线"
+    @Published private(set) var transferNotice: FileTransferState?
+    private var hideNotice: Task<Void, Never>?
+    private var mousePoll: Task<Void, Never>?
+    private var pendingFiles = [URL]()
+    private var sending = false
+
+    func setLayout(externalLeft left: Bool) {
+        if left != externalLeft {
+            externalLeft = left
+            displayManager.externalLeft = left
+            input.externalLeft = left
+            stableSince = nil
+            if !NetworkBridge.isTestMode {
+                UserDefaults.standard.set(left, forKey: "DeskBridge.externalLeft")
+                if (pendingMode ?? mode) == .mac && lidOpen {
+                    prepareHDMI()
+                    for delay in [0.45, 1.1, 2.0] {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                            guard let self, self.externalLeft == left, self.lidOpen,
+                                  (self.pendingMode ?? self.mode) == .mac else { return }
+                            if !self.refreshLayout().layoutReady { self.prepareHDMI() }
+                        }
+                    }
+                }
+            }
+            addLog("KVM", left ? "外接屏已排在左侧" : "外接屏已排在右侧")
+        }
+        syncStateToWindows()
+    }
+
     @Published var mode: DisplayMode = .mac
     @Published var lidOpen: Bool = true
     @Published var winOnline: Bool = false
@@ -96,6 +129,9 @@ final class StateCoordinator: ObservableObject {
             #endif
             return
         }
+        externalLeft = UserDefaults.standard.bool(forKey: "DeskBridge.externalLeft")
+        displayManager.externalLeft = externalLeft
+        input.externalLeft = externalLeft
         lidOpen = LidMonitor.readLidOpenState()
         accessibilityGranted = InputController.hasAccessibilityPermission()
 
@@ -131,14 +167,32 @@ final class StateCoordinator: ObservableObject {
         launchAtLoginEnabled = LaunchAgentManager.isEnabled
 
         if let port = edid.detectedHDMIPort {
-            addLog("SYS", "DeskBridge v1.6.0 已启动 · 识别显示器 \(edid.modelName) 接入 HDMI \(port) (VCP 0x\(String(format: "%02X", hdmiInputCode)))")
+            addLog("SYS", "DeskBridge v1.6.3 已启动 · 识别显示器 \(edid.modelName) 接入 HDMI \(port) (VCP 0x\(String(format: "%02X", hdmiInputCode)))")
         } else {
-            addLog("SYS", "DeskBridge v1.6.0 已启动 · 常驻后台 · 开机自启：\(launchAtLoginEnabled ? "已开启" : "未开启")")
+            addLog("SYS", "DeskBridge v1.6.3 已启动 · 常驻后台 · 开机自启：\(launchAtLoginEnabled ? "已开启" : "未开启")")
         }
 
         addLog("MAC", dispInfo.diagnostics)
         wireSubsystems()
         startServices()
+        mousePoll = Task { [weak self] in
+            while !Task.isCancelled {
+                let current = await Task.detached(priority: .utility) { MouseInventory.read() }.value
+                guard let self else { return }
+                if self.macMouse != current {
+                    self.macMouse = current
+                    self.syncStateToWindows()
+                }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+        if lidOpen && externalOnline && !macLayoutReady && !isHDMIIsolated && !keepMac {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self, self.switchGeneration == 0, self.lidOpen, self.mode == .mac,
+                      !self.refreshLayout().layoutReady else { return }
+                self.prepareHDMI()
+            }
+        }
         if keepMac && !macLayoutReady {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
                 guard let self, self.switchGeneration == 0, !self.winOnline else { return }
@@ -205,6 +259,18 @@ final class StateCoordinator: ObservableObject {
             }
         }
 
+        network.onMouseStatus = { [weak self] status in
+            DispatchQueue.main.async {
+                guard let self, self.winOnline else { return }
+                self.winMouse = status
+            }
+        }
+        network.onLayoutRequest = { [weak self] left in
+            DispatchQueue.main.async {
+                guard let self, self.winOnline else { return }
+                self.setLayout(externalLeft: left)
+            }
+        }
         network.onPeerConnected = { [weak self] ip, host in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -213,6 +279,7 @@ final class StateCoordinator: ObservableObject {
                 self.winIP = ip
                 self.winHostName = host
                 if wasOffline {
+                    self.winMouse = "等待设备信息"
                     self.addLog("LAN", "Windows 主机上线：\(host) (\(ip) · 2.5GbE)")
                     if self.keepMac {
                         self.switchMode(.mac, reason: "重连后保持手动选择的 Mac 模式")
@@ -270,7 +337,7 @@ final class StateCoordinator: ObservableObject {
                       self.mode == .win, self.focus == .win else { return }
                 self.focus = .mac
                 self.applyInputRouting()
-                if !NetworkBridge.isTestMode { self.input.warpCursorToRightEdge(normalizedY: entryY) }
+                if !NetworkBridge.isTestMode { self.input.warpCursorToSharedEdge(normalizedY: entryY) }
                 self.syncStateToWindows()
                 self.addLog("KVM", "键鼠已跨入 Mac 内屏")
             }
@@ -321,7 +388,12 @@ final class StateCoordinator: ObservableObject {
 
         network.onFileTransferProgress = { [weak self] ft in
             DispatchQueue.main.async {
-                self?.fileTransfer = ft
+                guard let self else { return }
+                self.showTransfer(ft)
+                if ft.direction == "Mac → Win" && !ft.isActive {
+                    self.sending = false
+                    self.sendNextFile()
+                }
             }
         }
 
@@ -591,6 +663,9 @@ final class StateCoordinator: ObservableObject {
     func handleWindowsOffline(reason: String, shouldFallbackMonitor: Bool) {
         let wasOnline = winOnline
         winOnline = false
+        winMouse = "主机离线"
+        winIP = "--"
+        pendingFiles.removeAll()
         rttMs = 0
 
         guard wasOnline else { return }
@@ -643,13 +718,41 @@ final class StateCoordinator: ObservableObject {
 
     func syncStateToWindows() {
         guard winOnline else { return }
-        network.sendStateSync(mode: mode, lidOpen: lidOpen, focus: focus, kvmEnabled: kvmEnabled && (accessibilityGranted || NetworkBridge.isTestMode), displayStatus: displayStatus)
+        network.sendStateSync(mode: mode, lidOpen: lidOpen, focus: focus, kvmEnabled: kvmEnabled && (accessibilityGranted || NetworkBridge.isTestMode), displayStatus: displayStatus, externalLeft: externalLeft, macMouse: macMouse)
+    }
+
+    func showTransfer(_ state: FileTransferState) {
+        fileTransfer = state
+        transferNotice = state
+        hideNotice?.cancel()
+        if !state.isActive {
+            hideNotice = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                if !Task.isCancelled { self?.transferNotice = nil }
+            }
+        }
     }
 
     func sendFiles(_ urls: [URL]) {
-        for url in urls {
-            network.sendFile(url: url, targetIP: winIP == "--" ? nil : winIP)
+        guard winOnline, winIP != "--" else {
+            showTransfer(FileTransferState(fileName: "Windows 离线", completedText: "请先连接另一台电脑", succeeded: false))
+            return
         }
+        guard !urls.isEmpty else {
+            showTransfer(FileTransferState(fileName: "无法读取文件", completedText: "请拖入本地文件", succeeded: false))
+            return
+        }
+        pendingFiles.append(contentsOf: urls)
+        sendNextFile()
+    }
+
+    private func sendNextFile() {
+        guard !sending, !pendingFiles.isEmpty, winOnline else { return }
+        sending = true
+        let url = pendingFiles.removeFirst()
+        showTransfer(FileTransferState(fileName: url.lastPathComponent, isActive: true,
+                                       direction: "Mac → Win", completedText: "正在发送"))
+        network.sendFile(url: url, targetIP: winIP)
     }
 
     func requestAccessibility() {
@@ -720,11 +823,11 @@ final class StateCoordinator: ObservableObject {
         if !displayStatus.isEmpty { return "请核对屏幕实际输入源，可再次点击目标模式重试。" }
         switch (mode, lidOpen) {
         case (.win, true):
-            return "外接屏由 Windows 通过 DP 1.4 驱动；MacBook 左侧内屏独立运行，HDMI 镜像待命，窗口保留在内屏。"
+            return "外接屏由 Windows 通过 DP 1.4 驱动；MacBook 内屏独立运行，HDMI 镜像待命，窗口保留在内屏。"
         case (.win, false):
-            return "MacBook 已合盖，桌面仅保留 Windows 外接屏。鼠标锁定在 Windows 屏内，无左侧跨入边缘；Win 关机时自动免掀盖切回 Mac。"
+            return "MacBook 已合盖，桌面仅保留 Windows 外接屏。鼠标锁定在 Windows 屏内，跨屏已暂停；Win 关机时自动免掀盖切回 Mac。"
         case (.mac, true):
-            return "外接屏通过 HDMI 显示 macOS，与内屏组成「内屏左、外屏右」原生扩展桌面；Win 在线时共用键鼠、剪贴板与桌面快传照常可用。"
+            return "外接屏通过 HDMI 显示 macOS，与内屏组成原生扩展桌面；Win 在线时共用键鼠、剪贴板与桌面快传照常可用。"
         case (.mac, false):
             return "MacBook 合盖下，外接显示器通过 HDMI 成为 Mac 唯一的活动主显示器。"
         }

@@ -45,6 +45,10 @@ final class InputController: @unchecked Sendable {
     private typealias CGSDefaultConnectionFn = @convention(c) () -> UInt32
     private typealias CGSSetConnectionPropertyFn = @convention(c) (UInt32, UInt32, CFString, CFTypeRef) -> CGError
 
+    var externalLeft = false
+    static func crosses(_ bounds: CGRect, x: CGFloat, dx: Int64, left: Bool) -> Bool {
+        left ? dx < 0 && x <= bounds.minX + 1 : dx > 0 && x >= bounds.maxX - 2
+    }
     private var pointer = RemotePointer()
     private lazy var remoteSource = CGEventSource(stateID: .privateState)
     private var eventTap: CFMachPort?
@@ -273,7 +277,7 @@ final class InputController: @unchecked Sendable {
             let loc = event.location
             let dx = event.getIntegerValueField(.mouseEventDeltaX)
             let mainBounds = CGDisplayBounds(CGMainDisplayID())
-            if dx > 0 && loc.x >= mainBounds.maxX - 2 {
+            if Self.crosses(mainBounds, x: loc.x, dx: dx, left: externalLeft) {
                 let normalizedY = min(1.0, max(0.0, Double((loc.y - mainBounds.minY) / max(1, mainBounds.height))))
                 // Synchronously engage forwarding & lock Mac cursor immediately so zero trailing frames leak on Mac!
                 onCrossToWindows?(normalizedY)
@@ -284,11 +288,11 @@ final class InputController: @unchecked Sendable {
         return Unmanaged.passUnretained(event)
     }
 
-    // MARK: - Inject Remote Windows Input (Mchose 2.4G Mouse & Wired Keyboard) into macOS
+    // MARK: - Inject Remote Windows Input into macOS
 
-    func warpCursorToRightEdge(normalizedY: Double) {
+    func warpCursorToSharedEdge(normalizedY: Double) {
         let bounds = CGDisplayBounds(CGMainDisplayID())
-        let pt = CGPoint(x: max(bounds.minX + 4, bounds.maxX - 10), y: bounds.minY + CGFloat(min(1, max(0, normalizedY))) * max(0, bounds.height - 1))
+        let pt = CGPoint(x: externalLeft ? bounds.minX + 10 : bounds.maxX - 10, y: bounds.minY + CGFloat(min(1, max(0, normalizedY))) * max(0, bounds.height - 1))
         CGAssociateMouseAndMouseCursorPosition(1)
         CGWarpMouseCursorPosition(pt)
         pointer.position = pt
@@ -311,7 +315,7 @@ final class InputController: @unchecked Sendable {
             return CGDisplayBounds(number.uint32Value)
         }
         guard let target = pointer.advance(from: current, dx: dx, dy: dy, screens: screens) else { return }
-        if canCross && !pointer.dragging && sinceTransition > 0.14 && dx > 0 && target.x >= main.maxX - 1 {
+        if canCross && !pointer.dragging && sinceTransition > 0.14 && Self.crosses(main, x: target.x, dx: Int64(dx), left: externalLeft) {
             onCrossToWindows?(Double((target.y - main.minY) / max(1, main.height)))
             return
         }

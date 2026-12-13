@@ -69,7 +69,7 @@ struct EventLogItem: Identifiable, Sendable {
 }
 
 struct FileTransferState: Sendable {
-    var fileName: String = "就绪 · 拖入文件直传对方桌面"
+    var fileName: String = "拖入窗口，直达 Windows 桌面"
     var totalBytes: Int64 = 0
     var transferredBytes: Int64 = 0
     var speedMBps: Double = 0
@@ -77,8 +77,9 @@ struct FileTransferState: Sendable {
     var direction: String = ""
     var completedText: String = "空闲"
 
+    var succeeded: Bool?
     var progress: Double {
-        guard totalBytes > 0 else { return isActive ? 0 : 1 }
+        guard totalBytes > 0 else { return succeeded == true ? 1 : 0 }
         return min(1.0, max(0.0, Double(transferredBytes) / Double(totalBytes)))
     }
 }
@@ -99,12 +100,15 @@ enum ProtocolMsgType: UInt8, Sendable {
     case shutdown = 0x06
     case appExit = 0x07
     case switchModeReq = 0x08
+    case layoutRequest = 0x09
+    case mouseStatus = 0x0A
     case mouseMoveRel = 0x10
     case mouseButton = 0x11
     case mouseScroll = 0x12
     case keyEvent = 0x13
     case clipboardText = 0x20
     case clipboardPNG = 0x21
+    case fileOffer = 0x22
     case ddcRequest = 0x30
     case ddcReport = 0x31
 }
@@ -125,6 +129,8 @@ struct StateSyncPayload: Codable, Sendable {
     let focus: String
     let kvmEnabled: Bool
     let displayStatus: String
+    var externalLeft: Bool?
+    var macMouse: String?
 }
 
 struct FocusChangePayload: Codable, Sendable {
@@ -136,6 +142,7 @@ struct HelloPayload: Codable, Sendable {
     let role: String
     let host: String
     let version: String
+    var filePull: Bool? = nil
 }
 
 struct FileHeaderPayload: Codable, Sendable {
@@ -233,4 +240,36 @@ enum HIDKeyMap {
         }
         return reversed
     }()
+}
+
+struct ScreenDrag: Equatable {
+    let external: Bool
+    let offset: CGFloat
+    let swap: Bool
+
+    init(external: Bool, externalLeft: Bool, dx: CGFloat, span: CGFloat) {
+        self.external = external
+        let sign: CGFloat = external == externalLeft ? 1 : -1
+        let distance = max(0, min(span, dx * sign))
+        offset = sign * distance
+        swap = span > 0 && distance >= span / 2
+    }
+}
+
+/// The control message identifies a single locally queued file. A peer
+/// cannot request an arbitrary path or provide a different download host.
+struct FileOffer: Sendable {
+    let name: String
+    let size: Int64
+    let ticket: Data
+    let header: Data
+    var frame: Data { Data([0, 0, 0, 16, ProtocolMsgType.fileOffer.rawValue]) + ticket }
+
+    init(name: String, size: Int64) throws {
+        self.name = name
+        self.size = size
+        ticket = withUnsafeBytes(of: UUID().uuid) { Data($0) }
+        let json = try JSONEncoder().encode(FileHeaderPayload(fileName: name, fileSize: size))
+        header = withUnsafeBytes(of: UInt32(json.count).bigEndian) { Data($0) } + json
+    }
 }

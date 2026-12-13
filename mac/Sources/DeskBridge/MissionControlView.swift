@@ -5,7 +5,6 @@ import AppKit
 struct MissionControlView: View {
     @ObservedObject var coordinator: StateCoordinator
     @State private var selectedSection: SidebarSection = .overview
-    @State private var isDropTargeted = false
 
     private var modeAccent: Color {
         coordinator.mode == .win
@@ -57,6 +56,7 @@ struct MissionControlView: View {
                 }
             }
         }
+        .modifier(TransferOverlay(coordinator: coordinator))
     }
 
     // MARK: - Sidebar
@@ -82,15 +82,15 @@ struct MissionControlView: View {
                     status: "运行中",
                     statusColor: .green,
                     line1: "HDMI 2.1 · \(coordinator.lidOpen ? "开盖" : "合盖")",
-                    line2: "蓝牙鼠标已连本机"
+                    line2: "鼠标 · " + coordinator.macMouse
                 )
 
                 hostCard(
                     name: coordinator.winOnline ? coordinator.winHostName : "Windows 主机",
-                    status: coordinator.winOnline ? "在线" : "未开机",
+                    status: coordinator.winOnline ? "在线" : "离线",
                     statusColor: coordinator.winOnline ? .green : .orange,
                     line1: "\(coordinator.winIP) · DP 1.4",
-                    line2: coordinator.winOnline ? String(format: "2.5GbE · 心跳 %.2fms", coordinator.rttMs) : "等待局域网自动发现..."
+                    line2: "鼠标 · " + coordinator.winMouse
                 )
             }
             .padding(.horizontal, 12)
@@ -210,7 +210,7 @@ struct MissionControlView: View {
             }
 
             // Middle: Desk Topology + Physical Peripherals
-            HStack(alignment: .top, spacing: 14) {
+            HStack(alignment: .center, spacing: 14) {
                 topologyCard
                     .frame(maxWidth: .infinity)
                 peripheralRoutingCard
@@ -317,115 +317,13 @@ struct MissionControlView: View {
     // MARK: - Desk Topology Card
 
     private var topologyCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("实时桌面拓扑与跨屏通道")
-                    .font(.system(size: 13, weight: .semibold))
-                Spacer()
-                Text(coordinator.lastDDCLatencyMs > 0 ? "上次 DDC: \(coordinator.lastDDCLatencyMs)ms" : "DDC 就绪")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
-            }
-
-            HStack(alignment: .bottom, spacing: 14) {
-                macTopologyTile
-                bridgeTopologyTile
-                externalTopologyTile
-            }
-            .padding(14)
-            .background(Color.primary.opacity(0.03))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-        }
-        .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.1), lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-    }
-
-    private var macTopologyTile: some View {
-        let isFocusedMac = coordinator.lidOpen && coordinator.focus == .mac
-        let borderColor: Color = coordinator.lidOpen
-            ? Color.indigo.opacity(isFocusedMac ? 0.95 : 0.45)
-            : Color.secondary.opacity(0.35)
-        let borderStyle = StrokeStyle(
-            lineWidth: isFocusedMac ? 2 : 1,
-            dash: coordinator.lidOpen ? [] : [5, 4]
-        )
-
-        return VStack(spacing: 6) {
-            VStack(spacing: 4) {
-                Text(coordinator.lidOpen ? "MacBook 内屏" : "Mac 已合盖")
-                    .font(.system(size: 12, weight: .semibold))
-                Text(coordinator.lidOpen ? (coordinator.mode == .win ? "仅内屏活动" : "扩展左屏") : "Clamshell")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                if isFocusedMac && coordinator.mode == .win {
-                    Text("● 当前焦点")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.indigo)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 86)
-            .background(Color(nsColor: .windowBackgroundColor))
-            .overlay(RoundedRectangle(cornerRadius: 9).stroke(borderColor, style: borderStyle))
-            .clipShape(RoundedRectangle(cornerRadius: 9))
-            .opacity(coordinator.lidOpen ? 1.0 : 0.45)
-
-            Capsule()
-                .fill(Color.secondary.opacity(0.35))
-                .frame(width: 90, height: 4)
-        }
-    }
-
-    private var bridgeTopologyTile: some View {
-        VStack(spacing: 4) {
-            Image(systemName: coordinator.lidOpen ? "arrow.left.arrow.right" : "xmark")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(coordinator.lidOpen ? modeAccent : .secondary)
-            Text(coordinator.lidOpen ? (coordinator.mode == .win ? "KVM 跨屏" : (coordinator.macLayoutReady ? "原生扩展" : "等待外屏")) : "边缘锁定")
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(.secondary)
-        }
-        .padding(.bottom, 34)
-    }
-
-    private var externalTopologyTile: some View {
-        let portLabel = coordinator.mode == .win
-            ? "DP 1.4 · \(coordinator.externalResolution)"
-            : "HDMI 2.1 · \(coordinator.externalResolution)"
-        let titleLabel = coordinator.mode == .win
-            ? "Windows 外接屏"
-            : (!coordinator.macLayoutReady ? "外屏未就绪" : (coordinator.lidOpen ? "Mac 扩展右屏" : "Mac 唯一主屏"))
-
-        return VStack(spacing: 6) {
-            VStack(spacing: 4) {
-                Text(portLabel)
-                    .font(.system(size: 10, design: .monospaced))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(modeAccent.opacity(0.16))
-                    .foregroundStyle(modeAccent)
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-
-                Text(titleLabel)
-                    .font(.system(size: 12, weight: .semibold))
-
-                if coordinator.focus == .win || (coordinator.mode == .mac && coordinator.macLayoutReady) {
-                    Text(coordinator.mode == .win ? "● 当前焦点" : "● 活动显示")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(modeAccent)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 104)
-            .background(Color(nsColor: .windowBackgroundColor))
-            .overlay(RoundedRectangle(cornerRadius: 9).stroke(modeAccent.opacity(0.85), lineWidth: 2))
-            .clipShape(RoundedRectangle(cornerRadius: 9))
-
-            RoundedRectangle(cornerRadius: 2)
-                .fill(Color.secondary.opacity(0.35))
-                .frame(width: 36, height: 5)
+        ScreenArrangement(externalLeft: coordinator.externalLeft,
+                          lidOpen: coordinator.lidOpen,
+                          windows: coordinator.mode == .win,
+                          online: coordinator.winOnline,
+                          ready: coordinator.macLayoutReady,
+                          resolution: coordinator.externalResolution) { left in
+            coordinator.setLayout(externalLeft: left)
         }
     }
 
@@ -434,10 +332,10 @@ struct MissionControlView: View {
     private var peripheralRoutingCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("物理外设实时路由")
+                Text("鼠标连接")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
-                Text(coordinator.winOnline ? "双机共用中" : "Mac 独立")
+                Text(coordinator.winOnline && coordinator.kvmEnabled && coordinator.accessibilityGranted ? "焦点 · " + coordinator.focus.displayName : "独立控制")
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
@@ -446,24 +344,11 @@ struct MissionControlView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 4))
             }
 
-            peripheralRow(
-                name: "Mac 蓝牙鼠标",
-                detail: "配对 Mac · 无线直连",
-                target: "正在控制 \(coordinator.focus.displayName)",
-                active: true
-            )
-            peripheralRow(
-                name: "迈从鼠标 (2.4G)",
-                detail: "接收器插在 Windows",
-                target: coordinator.winOnline ? "正在控制 \(coordinator.focus.displayName)" : "主机离线",
-                active: coordinator.winOnline
-            )
-            peripheralRow(
-                name: "有线机械键盘",
-                detail: "USB 插在 Windows",
-                target: coordinator.winOnline ? "输入跟随 \(coordinator.focus.displayName)" : "主机离线",
-                active: coordinator.winOnline
-            )
+            peripheralRow(name: "Mac", detail: "本机", target: coordinator.macMouse, active: coordinator.macMouse != "未连接")
+            peripheralRow(name: "Windows", detail: coordinator.winOnline ? "在线" : "离线", target: coordinator.winMouse,
+                          active: coordinator.winOnline && coordinator.winMouse != "未连接")
+            Text("接收器在线不代表鼠标已开机。无法区分有线与无线时会标为未确认。")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(14)
         .background(Color(nsColor: .controlBackgroundColor))
@@ -538,22 +423,8 @@ struct MissionControlView: View {
                     .tint(modeAccent)
             }
             .padding(10)
-            .background(isDropTargeted ? modeAccent.opacity(0.16) : Color.primary.opacity(0.03))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(modeAccent.opacity(isDropTargeted ? 0.9 : 0.35), style: StrokeStyle(lineWidth: 1, dash: [5, 3]))
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-                for provider in providers {
-                    provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                        if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
-                            Task { @MainActor in coordinator.sendFiles([url]) }
-                        }
-                    }
-                }
-                return true
-            }
+            .background(modeAccent.opacity(0.05))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(modeAccent.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [5,3])))
         }
         .padding(14)
         .background(Color(nsColor: .controlBackgroundColor))
@@ -606,6 +477,7 @@ struct MissionControlView: View {
 
     private var displaySettingsContent: some View {
         VStack(alignment: .leading, spacing: 14) {
+            topologyCard
             Text("显示器与 DDC/CI 输入源映射")
                 .font(.title3.bold())
             Text("当前检测显示器：\(coordinator.monitorModelName)。标准 MCCS VCP 0x60 数值：DP1 = 15 (0x0F)，DP2 = 16 (0x10)，HDMI1 = 17 (0x11)，HDMI2 = 18 (0x12)。")
@@ -653,7 +525,9 @@ struct MissionControlView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("键鼠共享与跨屏边缘")
                 .font(.title3.bold())
-            Toggle("启用 2.5G LAN 键鼠共享（Mac 蓝牙鼠 + Win 迈从 2.4G / 有线键盘共用）", isOn: $coordinator.kvmEnabled)
+            topologyCard
+            peripheralRoutingCard
+            Toggle("启用局域网键鼠共享", isOn: $coordinator.kvmEnabled)
             HStack {
                 Text("辅助功能权限状态：")
                 Text(coordinator.accessibilityGranted ? "已授权 ✓" : "未授权")
@@ -673,7 +547,7 @@ struct MissionControlView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("双向剪贴板 & 2.5G 文件快传")
                 .font(.title3.bold())
-            Toggle("启用双向剪贴板同步（文本与 PNG 图片，任意显示模式下可用）", isOn: $coordinator.clipboardSyncEnabled)
+            Toggle("启用双向剪贴板同步（文本，任意显示模式下可用）", isOn: $coordinator.clipboardSyncEnabled)
             clipboardAndFileCard
         }
     }

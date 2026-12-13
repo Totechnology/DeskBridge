@@ -24,6 +24,7 @@ final class DisplayLayoutManager: @unchecked Sendable {
 
     private typealias DetectFn = @convention(c) () -> Int32
     private let detect: DetectFn?
+    var externalLeft = false
     private var preferredExternal: CGDirectDisplayID?
     private var lastRequest: TimeInterval = 0
     private var wakeAssertionID: IOPMAssertionID = 0
@@ -67,12 +68,12 @@ final class DisplayLayoutManager: @unchecked Sendable {
     }
 
     static func layoutIsReady(lidOpen: Bool, internalFrame: CGRect?, externalFrame: CGRect?,
-                              active: Bool, mirrored: Bool, pixelSize: CGSize) -> Bool {
+                              active: Bool, mirrored: Bool, pixelSize: CGSize, externalLeft: Bool = false) -> Bool {
         guard active, !mirrored, let ext = externalFrame,
               min(pixelSize.width, pixelSize.height, ext.width, ext.height) >= 200 else { return false }
         if !lidOpen { return ext.origin == .zero }
         guard let main = internalFrame, main.width >= 200, main.height >= 200 else { return false }
-        return main.origin == .zero && ext.minX == main.maxX && ext.minY == main.minY
+        return main.origin == .zero && (externalLeft ? ext.maxX == main.minX : ext.minX == main.maxX) && ext.minY == main.minY
     }
 
     func inspectDisplays(lidOpen: Bool = true) -> DisplaySummary {
@@ -98,7 +99,7 @@ final class DisplayLayoutManager: @unchecked Sendable {
         let mirrored = ext.map { CGDisplayIsInMirrorSet($0) != 0 } ?? false
         let active = ext.map { CGDisplayIsActive($0) != 0 && CGDisplayIsAsleep($0) == 0 } ?? false
         let ready = Self.layoutIsReady(lidOpen: lidOpen, internalFrame: internalFrame,
-            externalFrame: ext.map { CGDisplayBounds($0) }, active: active, mirrored: mirrored, pixelSize: pixels)
+            externalFrame: ext.map { CGDisplayBounds($0) }, active: active, mirrored: mirrored, pixelSize: pixels, externalLeft: externalLeft)
         if ready { preferredExternal = ext }
         var resolution = "等待视频信号"
         if let mode = displayMode, min(mode.pixelWidth, mode.pixelHeight) >= 200 {
@@ -252,7 +253,7 @@ final class DisplayLayoutManager: @unchecked Sendable {
                 guard let builtIn = info.internalID, CGDisplayIsActive(builtIn) != 0 else { return .failure }
                 let err = CGConfigureDisplayOrigin(cfg, builtIn, 0, 0)
                 guard err == .success else { return err }
-                x = Int32(CGDisplayBounds(builtIn).width)
+                x = externalLeft ? -Int32(CGDisplayBounds(ext).width) : Int32(CGDisplayBounds(builtIn).width)
             }
             return CGConfigureDisplayOrigin(cfg, ext, x, 0)
         }

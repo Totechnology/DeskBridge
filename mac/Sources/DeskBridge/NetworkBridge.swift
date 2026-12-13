@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Darwin
 
 /// 2.5G LAN TCP Control/KVM/Clipboard server (47890), high-speed File Transfer server/client (47891),
 /// and UDP LAN discovery responder (47892).
@@ -15,9 +16,13 @@ final class NetworkBridge: @unchecked Sendable {
     private var discoveryListener: NWListener?
     private var activeConnection: NWConnection?
     private var receiveBuffer = Data()
+    private var peerHelloReceived = false
+    private var supportsFilePull = false
     private var peerHostIP: String?
 
     // Callbacks (dispatched on background queue; coordinator hops to MainActor)
+    var onLayoutRequest: ((Bool) -> Void)?
+    var onMouseStatus: ((String) -> Void)?
     var onPeerConnected: ((String, String) -> Void)?
     var onPeerDisconnected: ((String) -> Void)?
     var onRTTMeasured: ((Double) -> Void)?
@@ -83,7 +88,10 @@ final class NetworkBridge: @unchecked Sendable {
 
     private func acceptControlConnection(_ conn: NWConnection) {
         activeConnection?.cancel()
+        cancelPendingOffer()
+        supportsFilePull = false
         activeConnection = conn
+        peerHelloReceived = false
         supportsDDCReport = false
         receiveBuffer.removeAll(keepingCapacity: true)
 
@@ -114,6 +122,8 @@ final class NetworkBridge: @unchecked Sendable {
     private func handleDisconnect(reason: String) {
         guard isConnected else { return }
         isConnected = false
+        supportsFilePull = false
+        cancelPendingOffer()
         activeConnection?.cancel()
         activeConnection = nil
         if peerExitedGracefully {
@@ -163,6 +173,8 @@ final class NetworkBridge: @unchecked Sendable {
         switch type {
         case .hello:
             if let hello = try? JSONDecoder().decode(HelloPayload.self, from: payload), hello.role == "win" {
+                peerHelloReceived = true
+                supportsFilePull = hello.filePull == true
                 supportsDDCReport = hello.version.compare("1.5.0", options: .numeric) != .orderedAscending
                 onPeerConnected?(peerHostIP ?? "2.5G LAN", hello.host)
             }
@@ -183,6 +195,13 @@ final class NetworkBridge: @unchecked Sendable {
             peerExitedGracefully = true
             activeConnection?.cancel()
             handleDisconnect(reason: "Windows 客户端已手动退出")
+        case .layoutRequest:
+            if payload.count == 1, let side = payload.first, side <= 1 { onLayoutRequest?(side == 1) }
+        case .mouseStatus:
+            if payload.count <= 512, let status = String(data: payload, encoding: .utf8), !status.isEmpty,
+               !status.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) {
+                onMouseStatus?(String(status.prefix(100)))
+            }
         case .switchModeReq:
             if let modeStr = String(data: payload, encoding: .utf8),
                let target = DisplayMode(rawValue: modeStr.trimmingCharacters(in: .whitespacesAndNewlines)) {
@@ -267,14 +286,14 @@ final class NetworkBridge: @unchecked Sendable {
     }
 
     func sendHello() {
-        let hello = HelloPayload(role: "mac", host: Host.current().localizedName ?? "MacBook", version: "1.6.0")
+        let hello = HelloPayload(role: "mac", host: Host.current().localizedName ?? "MacBook", version: "1.6.3")
         if let data = try? JSONEncoder().encode(hello) {
             sendFrame(type: .hello, payload: data)
         }
     }
 
-    func sendStateSync(mode: DisplayMode, lidOpen: Bool, focus: FocusHost, kvmEnabled: Bool, displayStatus: String) {
-        let payload = StateSyncPayload(mode: mode.rawValue, lidOpen: lidOpen, focus: focus.rawValue, kvmEnabled: kvmEnabled, displayStatus: displayStatus)
+    func sendStateSync(mode: DisplayMode, lidOpen: Bool, focus: FocusHost, kvmEnabled: Bool, displayStatus: String, externalLeft: Bool, macMouse: String) {
+        let payload = StateSyncPayload(mode: mode.rawValue, lidOpen: lidOpen, focus: focus.rawValue, kvmEnabled: kvmEnabled, displayStatus: displayStatus, externalLeft: externalLeft, macMouse: macMouse)
         if let data = try? JSONEncoder().encode(payload) {
             sendFrame(type: .stateSync, payload: data)
         }
@@ -385,6 +404,11 @@ final class NetworkBridge: @unchecked Sendable {
     }
 
     private func receiveIncomingFile(_ conn: NWConnection) {
+        if !Self.isTestMode {
+            guard isConnected, peerHelloReceived, case .hostPort(let host, _) = conn.endpoint,
+                  String(describing: host).split(separator: "%").first.map(String.init) == peerHostIP else { conn.cancel(); return }
+        }
+        let session = activeConnection
         conn.start(queue: queue)
         conn.receive(minimumIncompleteLength: 4, maximumLength: 4) { [weak self] lenData, _, _, err in
             guard let self, let lenData, lenData.count == 4, err == nil else {
@@ -392,6 +416,24 @@ final class NetworkBridge: @unchecked Sendable {
                 return
             }
             let headerLen = Int(lenData.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self).bigEndian })
+            if headerLen == 0 {
+                guard let session, self.activeConnection === session, self.pendingOffer != nil else {
+                    conn.cancel()
+                    return
+                }
+                let timeout = DispatchWorkItem { conn.cancel() }
+                self.queue.asyncAfter(deadline: .now() + 10, execute: timeout)
+                conn.receive(minimumIncompleteLength: 16, maximumLength: 16) { [weak self] ticket, _, _, error in
+                    timeout.cancel()
+                    guard let self, self.activeConnection === session, self.isConnected,
+                          let ticket, error == nil, let offer = self.pendingOffer, offer.ticket == ticket,
+                          let handle = self.outboundHandle else { conn.cancel(); return }
+                    self.pendingOffer = nil
+                    self.outbound = conn
+                    self.sendHeader(conn, handle, offer)
+                }
+                return
+            }
             guard (1...65536).contains(headerLen) else { conn.cancel(); return }
             conn.receive(minimumIncompleteLength: headerLen, maximumLength: headerLen) { headerData, _, _, err2 in
                 guard let headerData,
@@ -401,15 +443,14 @@ final class NetworkBridge: @unchecked Sendable {
                     return
                 }
 
-                let safeName = (header.fileName as NSString).lastPathComponent
                 let desktopDir = Self.isTestMode ? URL(fileURLWithPath: ProcessInfo.processInfo.environment["DESKBRIDGE_TEST_DIR"] ?? NSTemporaryDirectory()) : FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
                     ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
-                try? FileManager.default.createDirectory(at: desktopDir, withIntermediateDirectories: true)
-                guard !safeName.isEmpty, safeName != ".", safeName != "..", safeName != "/" else { conn.cancel(); return }
-                let destURL = Self.resolveDesktopDestination(dir: desktopDir, fileName: safeName)
-                do { try Data().write(to: destURL, options: .withoutOverwriting) }
-                catch { conn.cancel(); return }
-                guard let fileHandle = try? FileHandle(forWritingTo: destURL) else {
+                let destURL: URL
+                let fileHandle: FileHandle
+                do {
+                    (destURL, fileHandle) = try Self.createDesktopFile(dir: desktopDir, fileName: header.fileName)
+                } catch {
+                    self.receiveFailed((header.fileName as NSString).lastPathComponent)
                     conn.cancel()
                     return
                 }
@@ -419,7 +460,7 @@ final class NetworkBridge: @unchecked Sendable {
                     destination: destURL,
                     conn: conn,
                     handle: fileHandle,
-                    fileName: safeName,
+                    fileName: destURL.lastPathComponent,
                     totalBytes: header.fileSize,
                     received: 0,
                     startTime: startTime
@@ -438,7 +479,12 @@ final class NetworkBridge: @unchecked Sendable {
         startTime: CFAbsoluteTime
     ) {
         if received >= totalBytes {
-            try? handle.close()
+            do { try handle.close() } catch {
+                try? FileManager.default.removeItem(at: destination)
+                receiveFailed(fileName)
+                conn.cancel()
+                return
+            }
             let elapsed = max(0.05, CFAbsoluteTimeGetCurrent() - startTime)
             let speed = (Double(totalBytes) / 1_048_576.0) / elapsed
             conn.send(content: Data([0x06]), completion: .contentProcessed { _ in conn.cancel() })
@@ -449,7 +495,7 @@ final class NetworkBridge: @unchecked Sendable {
                 speedMBps: speed,
                 isActive: false,
                 direction: "Win → Mac",
-                completedText: String(format: "已保存至桌面 · %.1f MB/s", speed)
+                completedText: String(format: "已保存至桌面 · %.1f MB/s", speed), succeeded: true
             ))
             onLog?("FILE", "接收完成（已存至桌面）: \(fileName) (\(String(format: "%.1f", speed)) MB/s)", false)
             return
@@ -459,7 +505,7 @@ final class NetworkBridge: @unchecked Sendable {
         conn.receive(minimumIncompleteLength: 1, maximumLength: remaining) { [weak self] data, _, isComplete, err in
             guard let self else { return }
             if let data, !data.isEmpty {
-                do { try handle.write(contentsOf: data) } catch { try? handle.close(); try? FileManager.default.removeItem(at: destination); conn.cancel(); return }
+                do { try handle.write(contentsOf: data) } catch { try? handle.close(); try? FileManager.default.removeItem(at: destination); self.receiveFailed(fileName); conn.cancel(); return }
                 let newReceived = received + Int64(data.count)
                 let elapsed = max(0.05, CFAbsoluteTimeGetCurrent() - startTime)
                 let speed = (Double(newReceived) / 1_048_576.0) / elapsed
@@ -484,140 +530,151 @@ final class NetworkBridge: @unchecked Sendable {
             } else if isComplete || err != nil {
                 try? handle.close()
                 try? FileManager.default.removeItem(at: destination)
+                self.receiveFailed(fileName)
                 self.onLog?("FILE", "文件接收中断，已移除不完整文件", true)
                 conn.cancel()
             }
         }
     }
 
-    func sendFile(url: URL, targetIP: String?) {
-        guard let ip = targetIP ?? peerHostIP, !ip.isEmpty else {
-            onLog?("FILE", "无法发送文件：Windows 主机未在线", true)
-            return
-        }
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let fileSize = attrs[.size] as? Int64,
+    private func receiveFailed(_ name: String) {
+        onFileTransferProgress?(FileTransferState(fileName: name, direction: "Win → Mac",
+            completedText: "接收中断", succeeded: false))
+    }
+
+    // Only one outgoing file is active. All callbacks and the idle timeout
+    // execute on the network queue. Late callbacks cannot complete a new file.
+    private var pendingOffer: FileOffer?
+    private var outbound: NWConnection?
+
+    private func cancelPendingOffer() {
+        if let offer = pendingOffer { finishFile(offer.name, "Windows 已断开，未发送文件") }
+    }
+    private var idleTimer: DispatchWorkItem?
+    private var outboundHandle: FileHandle?
+
+    func sendFile(url: URL, targetIP: String) {
+        queue.async { [weak self] in self?.beginFile(url, targetIP) }
+    }
+
+    private func finishFile(_ name: String, _ note: String, ok: Bool = false, size: Int64 = 0) {
+        idleTimer?.cancel()
+        idleTimer = nil
+        pendingOffer = nil
+        let conn = outbound
+        outbound = nil
+        conn?.stateUpdateHandler = nil
+        conn?.cancel()
+        try? outboundHandle?.close()
+        outboundHandle = nil
+        onFileTransferProgress?(FileTransferState(fileName: name, totalBytes: size,
+            transferredBytes: ok ? size : 0, direction: "Mac → Win", completedText: note, succeeded: ok))
+        onLog?("FILE", "\(note) · \(name)", !ok)
+    }
+
+    private func armTimeout(_ name: String, seconds: Int = 30, note: String = "传输中断，请检查网络") {
+        idleTimer?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.finishFile(name, note) }
+        idleTimer = work
+        queue.asyncAfter(deadline: .now() + .seconds(seconds), execute: work)
+    }
+
+    private func beginFile(_ url: URL, _ ip: String) {
+        let name = url.lastPathComponent
+        guard isConnected, peerHelloReceived, peerHostIP == ip else { finishFile(name, "Windows 未连接"); return }
+        guard url.isFileURL, let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              attrs[.type] as? FileAttributeType == .typeRegular,
+              let size = attrs[.size] as? Int64,
+              let offer = try? FileOffer(name: name, size: size),
               let handle = try? FileHandle(forReadingFrom: url) else {
-            onLog?("FILE", "读取本地文件失败: \(url.lastPathComponent)", true)
+            finishFile(name, "请拖入可读取的普通文件"); return
+        }
+        outboundHandle = handle
+        if supportsFilePull, let session = activeConnection {
+            pendingOffer = offer
+            armTimeout(name, seconds: 12, note: "Windows 未连回 Mac，文件尚未发送")
+            onFileTransferProgress?(FileTransferState(fileName: name, totalBytes: size,
+                isActive: true, direction: "Mac → Win", completedText: "正在建立传输连接"))
+            // Write on the exact control connection that negotiated the feature.
+            session.send(content: offer.frame, completion: .contentProcessed { [weak self] error in
+                guard let self, error != nil, self.pendingOffer?.ticket == offer.ticket else { return }
+                self.finishFile(name, "无法通知 Windows 接收文件")
+            })
             return
         }
-
-        let fileName = url.lastPathComponent
+        // Legacy peers only understand a direct connection to Windows.
         let conn = NWConnection(host: NWEndpoint.Host(ip), port: NWEndpoint.Port(rawValue: Self.filePort)!, using: .tcp)
-        conn.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
-            if case .ready = state {
-                let header = FileHeaderPayload(fileName: fileName, fileSize: fileSize)
-                guard let headerData = try? JSONEncoder().encode(header) else {
-                    try? handle.close()
-                    conn.cancel()
-                    return
-                }
-                var prefix = Data(capacity: 4 + headerData.count)
-                var hLen = UInt32(headerData.count).bigEndian
-                prefix.append(Data(bytes: &hLen, count: 4))
-                prefix.append(headerData)
-
-                let startTime = CFAbsoluteTimeGetCurrent()
-                conn.send(content: prefix, completion: .contentProcessed { err in
-                    if err != nil {
-                        try? handle.close()
-                        conn.cancel()
-                        return
-                    }
-                    self.streamSendBody(
-                        conn: conn,
-                        handle: handle,
-                        fileName: fileName,
-                        totalBytes: fileSize,
-                        sent: 0,
-                        startTime: startTime
-                    )
-                })
-            } else if case .failed(let err) = state {
-                try? handle.close()
-                self.onLog?("FILE", "发送文件失败: \(err.localizedDescription)", true)
+        outbound = conn
+        armTimeout(name, seconds: 10, note: "无法连接 Windows 文件端口，请升级 Windows 端")
+        conn.stateUpdateHandler = { [weak self, weak conn] state in
+            guard let self, let conn, self.outbound === conn else { return }
+            switch state {
+            case .ready: self.sendHeader(conn, handle, offer)
+            case .failed, .cancelled: self.finishFile(name, "文件连接已中断，请升级 Windows 端")
+            default: break
             }
         }
         conn.start(queue: queue)
     }
 
-    private func streamSendBody(
-        conn: NWConnection,
-        handle: FileHandle,
-        fileName: String,
-        totalBytes: Int64,
-        sent: Int64,
-        startTime: CFAbsoluteTime
-    ) {
-        let chunk = (try? handle.read(upToCount: 4 * 1024 * 1024)) ?? Data()
-        if chunk.isEmpty {
-            try? handle.close()
-            guard sent == totalBytes else {
-                conn.cancel()
-                onLog?("FILE", "本地文件读取不完整", true)
-                return
-            }
-            conn.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak self] ack, _, _, _ in
-                defer { conn.cancel() }
-                let ok = ack == Data([0x06])
-                let elapsed = max(0.05, CFAbsoluteTimeGetCurrent() - startTime)
-                let speed = (Double(totalBytes) / 1_048_576.0) / elapsed
-                let result = ok ? "已发往 Win 桌面" : "未收到 Win 文件回执"
-                self?.onFileTransferProgress?(FileTransferState(
-                    fileName: fileName, totalBytes: totalBytes, transferredBytes: sent,
-                    speedMBps: speed, isActive: false, direction: "Mac → Win", completedText: result
-                ))
-                self?.onLog?("FILE", "\(result) · \(fileName)", !ok)
-            }
-            queue.asyncAfter(deadline: .now() + 10) { conn.cancel() }
-            return
-        }
-
-        let newSent = sent + Int64(chunk.count)
-        let elapsed = max(0.05, CFAbsoluteTimeGetCurrent() - startTime)
-        let speed = (Double(newSent) / 1_048_576.0) / elapsed
-        onFileTransferProgress?(FileTransferState(
-            fileName: fileName,
-            totalBytes: totalBytes,
-            transferredBytes: newSent,
-            speedMBps: speed,
-            isActive: true,
-            direction: "Mac → Win",
-            completedText: String(format: "%.0f%% · %.1f MB/s", Double(newSent) * 100.0 / Double(max(1, totalBytes)), speed)
-        ))
-
-        conn.send(content: chunk, completion: .contentProcessed { [weak self] err in
-            if err != nil {
-                try? handle.close()
-                conn.cancel()
-                return
-            }
-            self?.streamSendBody(
-                conn: conn,
-                handle: handle,
-                fileName: fileName,
-                totalBytes: totalBytes,
-                sent: newSent,
-                startTime: startTime
-            )
+    private func sendHeader(_ conn: NWConnection, _ handle: FileHandle, _ offer: FileOffer) {
+        armTimeout(offer.name)
+        conn.send(content: offer.header, completion: .contentProcessed { [weak self] err in
+            guard let self, self.outbound === conn else { return }
+            guard err == nil else { self.finishFile(offer.name, "无法发送文件信息"); return }
+            self.streamSendBody(conn, handle, offer.name, offer.size, 0, CFAbsoluteTimeGetCurrent())
         })
     }
 
-    private static func resolveDesktopDestination(dir: URL, fileName: String) -> URL {
-        let direct = dir.appendingPathComponent(fileName)
-        if !FileManager.default.fileExists(atPath: direct.path) {
-            return direct
-        }
-        let ext = (fileName as NSString).pathExtension
-        let base = (fileName as NSString).deletingPathExtension
-        for idx in 1...999 {
-            let candidateName = ext.isEmpty ? "\(base) (\(idx))" : "\(base) (\(idx)).\(ext)"
-            let candidate = dir.appendingPathComponent(candidateName)
-            if !FileManager.default.fileExists(atPath: candidate.path) {
-                return candidate
+    static func acknowledged(_ data: Data?, sent: Int64, size: Int64) -> Bool {
+        data == Data([6]) && sent == size
+    }
+
+    private func streamSendBody(_ conn: NWConnection, _ handle: FileHandle, _ name: String,
+                                _ size: Int64, _ sent: Int64, _ start: CFAbsoluteTime) {
+        guard outbound === conn else { return }
+        if sent == size {
+            armTimeout(name, seconds: 15, note: "未收到保存结果，请查看 Windows 桌面")
+            conn.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak self] data, _, _, _ in
+                guard let self, self.outbound === conn else { return }
+                let ok = Self.acknowledged(data, sent: sent, size: size)
+                self.finishFile(name, ok ? "已送达 Windows 桌面" : "传输结果未知，请查看对方桌面", ok: ok, size: size)
             }
+            return
         }
-        return direct
+        guard let chunk = try? handle.read(upToCount: Int(min(4194304, size - sent))), !chunk.isEmpty else {
+            finishFile(name, "文件读取中断"); return
+        }
+        armTimeout(name)
+        conn.send(content: chunk, completion: .contentProcessed { [weak self] err in
+            guard let self, self.outbound === conn else { return }
+            guard err == nil else { self.finishFile(name, "文件发送中断"); return }
+            let current = sent + Int64(chunk.count)
+            let speed = Double(current) / 1048576 / max(0.05, CFAbsoluteTimeGetCurrent() - start)
+            self.onFileTransferProgress?(FileTransferState(fileName: name, totalBytes: size, transferredBytes: current,
+                speedMBps: speed, isActive: true, direction: "Mac → Win",
+                completedText: current == size ? "正在写入对方桌面" : String(format: "%.0f%% · %.1f MB/s", 100 * Double(current) / Double(size), speed)))
+            self.streamSendBody(conn, handle, name, size, current, start)
+        })
+    }
+
+    // Reserve the final name atomically even when multiple drops arrive together.
+    static func createDesktopFile(dir: URL, fileName: String) throws -> (URL, FileHandle) {
+        let name = (fileName as NSString).lastPathComponent
+        guard !name.isEmpty, ![".", "..", "/"].contains(name), !name.utf8.contains(0) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let ext = (name as NSString).pathExtension
+        let base = (name as NSString).deletingPathExtension
+        for idx in 0...999 {
+            let suffix = ext.isEmpty ? "" : "." + ext
+            let candidate = dir.appendingPathComponent(idx == 0 ? name : "\(base) (\(idx))\(suffix)", isDirectory: false)
+            let fd = Darwin.open(candidate.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+            if fd >= 0 { return (candidate, FileHandle(fileDescriptor: fd, closeOnDealloc: true)) }
+            let error = errno
+            if error != EEXIST { throw POSIXError(POSIXErrorCode(rawValue: error) ?? .EIO) }
+        }
+        throw CocoaError(.fileWriteFileExists)
     }
 }
