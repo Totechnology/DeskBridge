@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$SCRIPT_DIR"
 
-VERSION="1.6.0"
+VERSION="1.6.3"
 APP_NAME="DeskBridge"
 APP_DIR="$SCRIPT_DIR/dist/${APP_NAME}.app"
 DMG_STAGING="$SCRIPT_DIR/dist/dmg_staging"
@@ -40,7 +40,7 @@ cat > "$APP_DIR/Contents/Info.plist" << EOF
     <key>CFBundleIdentifier</key>
     <string>com.deskbridge.macos</string>
     <key>CFBundleVersion</key>
-    <string>160</string>
+    <string>163</string>
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
     <key>CFBundleExecutable</key>
