@@ -2,12 +2,27 @@
 
 const path = require('node:path');
 
-const VERSION = '1.6.0';
+const VERSION = '1.6.3';
 
-// Known-good SHA-256 values from release/1.6.0/verified/SHA256SUMS.
+// Known-good SHA-256 values from the verified build for each release.
 // For versions not in this table the installer fetches SHA256SUMS from the
 // GitHub Release itself, so bumping the version never breaks verification.
 const KNOWN = {
+  '1.6.3': {
+    'DeskBridge-1.6.3-arm64.dmg': '834eba3ab5d7017fa5b03fa1b00d45629673681feb6c45577f73300becc5a9fc',
+    'DeskBridgeWin-Setup-1.6.3.exe': '61c88b331df0c70958dc633228f57a3a962def95fe6bfdfd93ea8b406ab55022',
+    'DeskBridgeWin-1.6.3.exe': '63ea86e5eba3666be26af7259d8fbdf6747dc95e9e74613eda22c11277262d1a',
+  },
+  '1.6.2': {
+    'DeskBridge-1.6.2-arm64.dmg': 'd05b08a53a9df62c429ca847dc363d27779440d684970603c69d2fb4261cd7ac',
+    'DeskBridgeWin-Setup-1.6.2.exe': 'ea160a09fa30e850a3e8ae488716ec072ad41a7cab535288057ceec709104e06',
+    'DeskBridgeWin-1.6.2.exe': '3e5b08aaf4307da1db2d5d2d9cec6840360a724bd2b4a441aa31603fbd02123d',
+  },
+  '1.6.1': {
+    'DeskBridge-1.6.1-arm64.dmg': '7255254c037577f2329ffa4e8b038ee3649d7e9414e36494bf9bf882a281c816',
+    'DeskBridgeWin-Setup-1.6.1.exe': '047e564c89e906eff248b70500f37c12181449047aa249cb23d8007edc771878',
+    'DeskBridgeWin-1.6.1.exe': 'b556d82235afc6b4e381b912796366ce55f585b11d224f0ca9aa2ae96b094e6a',
+  },
   '1.6.0': {
     'DeskBridge-1.6.0-arm64.dmg': 'c659c04e3b5276e4b9893f4fd48d1ce7bf587de67836332e2f3ce53920261e22',
     'DeskBridgeWin-Setup-1.6.0.exe': '80f8a33d0314d9e9d6e414525164e7fbd35a9ef4e7e388689d6c0d78b7687b4d',
