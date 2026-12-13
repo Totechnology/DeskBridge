@@ -47,21 +47,30 @@ type App struct {
 	fontMono                     uintptr
 
 	// State
-	mu            sync.Mutex
-	mode          string
-	lidOpen       bool
-	focus         string
-	rttMs         float64
-	fileText      string
-	synced, kvm   bool
-	displayStatus string
-	ddcSeq        atomic.Uint64
-	crossAfter    time.Time
-	lastClipH     uint64
+	mu                                                      sync.Mutex
+	mode                                                    string
+	lidOpen                                                 bool
+	focus                                                   string
+	rttMs                                                   float64
+	fileText                                                string
+	externalLeft, dragScreen, fromLeft, hoverFiles, oleDrop bool
+	dragStart, dragOffset                                   int32
+	winMouse, macMouse                                      string
+	pendingSide                                             *bool
+	fileQueue                                               []string
+	fileBusy                                                bool
+	filePct                                                 int
+	animationStart                                          time.Time
+	animating                                               bool
+	synced, kvm                                             bool
+	displayStatus                                           string
+	ddcSeq                                                  atomic.Uint64
+	crossAfter                                              time.Time
+	lastClipH                                               uint64
 
 	// KVM Hook state (atomics for zero-lock hook callbacks)
 	forwardToMac   atomic.Bool
-	allowLeftCross atomic.Bool
+	allowEdgeCross atomic.Bool
 	anchorX        atomic.Int32
 	anchorY        atomic.Int32
 	mouseHook      uintptr
@@ -89,7 +98,8 @@ func main() {
 		mode:        "win",
 		lidOpen:     true,
 		focus:       "win",
-		fileText:    "拖放文件到这里，发送至 Mac 桌面",
+		fileText:    "拖入窗口，直达 Mac 桌面",
+		winMouse:    "检测中", macMouse: "主机离线",
 	}
 	globalApp = app
 	app.initAutoStartState()
@@ -153,17 +163,18 @@ func (a *App) run() {
 	size := box(0, 0, canvasWidth, canvasHeight)
 	adjustRect.Call(uintptr(unsafe.Pointer(&size)), winStyle, 0, WS_EX_ACCEPTFILES)
 	a.hwnd, _, _ = procCreateWindowExW.Call(
-		WS_EX_ACCEPTFILES,
+		0,
 		uintptr(unsafe.Pointer(clsName)),
-		uintptr(unsafe.Pointer(u16("DeskBridge 1.6.0   ·   Windows 控制台"))),
+		uintptr(unsafe.Pointer(u16("DeskBridge 1.6.3   ·   Windows 控制台"))),
 		winStyle,
 		0x80000000, 0x80000000, uintptr(size.right-size.left), uintptr(size.bottom-size.top),
 		0, 0, a.hInst, 0,
 	)
 
+	a.loadLayout()
 	a.buildControls()
 	a.addTrayIcon()
-	procDragAcceptFiles.Call(a.hwnd, 1)
+	a.enableDrops()
 	procAddClipboardListener.Call(a.hwnd)
 
 	a.installHooks()
@@ -172,11 +183,12 @@ func (a *App) run() {
 	}
 	a.wireLan()
 	a.lan.Start()
+	go a.watchMice()
 	autoState := "未开启"
 	if isAutoStartRegistered() {
 		autoState = "已开启"
 	}
-	a.appendLog("SYS", fmt.Sprintf("DeskBridge Win v1.6.0 已启动 · 开机自启：%s · 正在极速连接 MacBook...", autoState))
+	a.appendLog("SYS", fmt.Sprintf("DeskBridge Win v1.6.3 已启动 · 开机自启：%s · 正在极速连接 MacBook...", autoState))
 	a.refreshUI()
 
 	if !isMinimizedLaunch() {
@@ -225,7 +237,7 @@ func (a *App) addTrayIcon() {
 		UCallbackMessage: WM_APP_TRAY,
 		HIcon:            a.hIcon,
 	}
-	copy(nid.SzTip[:], syscall.StringToUTF16("DeskBridge Win 1.6.0 · 右键可设置自启或彻底退出"))
+	copy(nid.SzTip[:], syscall.StringToUTF16("DeskBridge Win 1.6.3 · 右键可设置自启或彻底退出"))
 	procShellNotifyIconW.Call(NIM_ADD, uintptr(unsafe.Pointer(&nid)))
 }
 
@@ -246,6 +258,8 @@ func (a *App) installHooks() {
 func (a *App) wireLan() {
 	a.lan.OnConnected = func(ip string) {
 		a.postUI(func() {
+			a.lan.SendFrame(buildFrame(MsgMouseStatus, []byte(a.winMouse)))
+			a.requestPendingSide()
 			a.refreshUI()
 		})
 	}
@@ -255,6 +269,8 @@ func (a *App) wireLan() {
 			a.synced = false
 			a.mode, a.focus = "win", "win"
 			a.displayStatus = ""
+			a.macMouse = "主机离线"
+			a.fileQueue = nil
 			a.updateRouting()
 			a.appendLog("LAN", reason)
 			a.refreshUI()
@@ -273,6 +289,13 @@ func (a *App) wireLan() {
 			a.kvm = (st.KVM == nil || *st.KVM) && a.mouseHook != 0
 			a.mode, a.lidOpen, a.focus = st.Mode, st.LidOpen, st.Focus
 			a.displayStatus = st.Status
+			a.macMouse = st.MacMouse
+			if a.macMouse == "" {
+				a.macMouse = "等待设备信息"
+			}
+			if st.ExternalLeft != nil {
+				a.syncLayout(*st.ExternalLeft)
+			}
 			a.updateRouting()
 			a.appendLog("SYNC", fmt.Sprintf("显示模式 %s   ·   键鼠 %s   %s", st.Mode, st.Focus, st.Status))
 			a.refreshUI()
@@ -286,9 +309,9 @@ func (a *App) wireLan() {
 			a.focus = "win"
 			a.crossAfter = time.Now().Add(160 * time.Millisecond)
 			a.updateRouting()
-			_, h := screenSize()
+			w, h := screenSize()
 			y := int32(max(0.0, min(1.0, fc.EntryY)) * float64(h-1))
-			procSetCursorPos.Call(12, uintptr(y))
+			procSetCursorPos.Call(uintptr(windowsEntry(a.externalLeft, w)), uintptr(y))
 			a.refreshUI()
 		})
 	}
@@ -297,10 +320,10 @@ func (a *App) wireLan() {
 			if !a.acceptInput() {
 				return
 			}
-			if a.allowLeftCross.Load() && dx < 0 {
+			if a.allowEdgeCross.Load() && dx != 0 {
 				var pt POINT
 				ok, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
-				if ok != 0 && canEnterMac(true, pt.X, dx, time.Now().After(a.crossAfter)) && !mouseButtonsHeld() {
+				if ok != 0 && a.crossesEdge(pt.X, dx) && !mouseButtonsHeld() {
 					_, h := screenSize()
 					a.crossToMac(max(0.0, min(1.0, float64(pt.Y)/float64(h))))
 					return
@@ -352,10 +375,7 @@ func (a *App) wireLan() {
 		}()
 	}
 	a.lan.OnFileProgress = func(name string, pct int, mbps float64) {
-		a.postUI(func() {
-			a.fileText = fmt.Sprintf("%s · %d%% · %.1f MB/s", name, pct, mbps)
-			a.refreshUI()
-		})
+		a.postUI(func() { a.transferUpdate(name, pct, mbps) })
 	}
 	a.lan.OnLog = func(tag, msg string) {
 		a.postUI(func() { a.appendLog(tag, msg) })
@@ -375,7 +395,7 @@ func (a *App) updateRouting() {
 		a.anchorY.Store(pt.Y)
 	}
 	a.forwardToMac.Store(fwd)
-	a.allowLeftCross.Store(cross)
+	a.allowEdgeCross.Store(cross)
 }
 
 func (a *App) crossToMac(normY float64) {
@@ -389,7 +409,7 @@ func (a *App) crossToMac(normY float64) {
 	a.updateRouting()
 	a.lan.SendFocusChange("mac", normY)
 	a.postUI(func() {
-		a.appendLog("KVM", "鼠标跨入 Mac 内屏，迈从 2.4G / 有线键盘已转发至 Mac")
+		a.appendLog("KVM", "鼠标跨入 Mac 内屏，键鼠焦点已移交")
 		a.refreshUI()
 	})
 }
@@ -479,7 +499,7 @@ func (a *App) showMainWindow() {
 
 func (a *App) quitCompletely() {
 	a.forwardToMac.Store(false)
-	a.allowLeftCross.Store(false)
+	a.allowEdgeCross.Store(false)
 	a.lan.SendAppExitSync()
 	a.cleanup()
 	if a.hwnd != 0 {
@@ -490,6 +510,7 @@ func (a *App) quitCompletely() {
 }
 
 func (a *App) cleanup() {
+	a.disableDrops()
 	if a.mouseHook != 0 {
 		procUnhookWindowsHookEx.Call(a.mouseHook)
 		a.mouseHook = 0
@@ -521,7 +542,7 @@ func (a *App) executeCommand(id uint16) {
 	case idBtnSendFile:
 		path := pickFileDialog(a.hwnd)
 		if path != "" {
-			go a.lan.SendFile(path)
+			a.enqueueFiles([]string{path})
 		}
 	case idBtnApplyIP:
 		buf := make([]uint16, 128)
@@ -596,20 +617,22 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		return 0
 
 	case WM_DROPFILES:
-		if a != nil {
-			count, _, _ := procDragQueryFileW.Call(wParam, 0xFFFFFFFF, 0, 0)
-			buf := make([]uint16, 1024)
-			for i := uintptr(0); i < count; i++ {
-				procDragQueryFileW.Call(wParam, i, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
-				path := syscall.UTF16ToString(buf)
-				if path != "" {
-					go a.lan.SendFile(path)
-				}
-			}
-			procDragFinish.Call(wParam)
-		}
+		a.takeDrop(wParam)
+		procDragFinish.Call(wParam)
 		return 0
-
+	case 0x20: // WM_SETCURSOR
+		if wParam == hwnd && uint16(lParam) == 1 && a.screenCursor() {
+			return 1
+		}
+	case WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_LBUTTONUP, 0x215:
+		if a.screenDrag(msg, int32(int16(lParam)), int32(int16(lParam>>16))) {
+			return 0
+		}
+	case 0x113:
+		if wParam == animTimer {
+			a.tickAnimation()
+			return 0
+		}
 	case WM_APP_TRAY:
 		if a != nil {
 			if lParam == WM_LBUTTONUP || lParam == WM_LBUTTONDBLCLK {
@@ -658,7 +681,7 @@ func (a *App) releaseToWindowsLocal() {
 	a.mu.Lock()
 	a.focus = "win"
 	a.synced = false
-	a.allowLeftCross.Store(false)
+	a.allowEdgeCross.Store(false)
 	a.mu.Unlock()
 	if a.lan.IsConnected() {
 		a.lan.SendFrame(buildFrame(MsgSwitchMode, []byte("win")))
@@ -719,10 +742,10 @@ func mouseHookProc(nCode int32, wParam, lParam uintptr) uintptr {
 					a.lan.SendMouseScroll(int32(dx)/40, 0)
 					return 1
 				}
-			} else if a.allowLeftCross.Load() && uint32(wParam) == WM_MOUSEMOVE {
+			} else if a.allowEdgeCross.Load() && uint32(wParam) == WM_MOUSEMOVE {
 				var prev POINT
 				ok, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&prev)))
-				if ok != 0 && canEnterMac(true, prev.X, info.Pt.X-prev.X, time.Now().After(a.crossAfter)) && !mouseButtonsHeld() {
+				if ok != 0 && a.crossesEdge(prev.X, info.Pt.X-prev.X) && !mouseButtonsHeld() {
 					_, h := screenSize()
 					normY := float64(info.Pt.Y) / float64(h)
 					if normY < 0 {

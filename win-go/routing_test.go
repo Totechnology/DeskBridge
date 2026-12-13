@@ -235,7 +235,7 @@ func TestMacWireFixture(t *testing.T) {
 	defer a.Close()
 	defer b.Close()
 	client.conn = a
-	client.SendFrame(buildJSONFrame(MsgHello, HelloPayload{"win", "WIN-TEST", "1.6.0"}))
+	client.SendFrame(buildJSONFrame(MsgHello, HelloPayload{"win", "WIN-TEST", "1.6.3", true}))
 	client.SendFocusChange("mac", 0.25)
 	client.SendMouseButton(0, true)
 	client.SendMouseMove(-389, 276)
@@ -244,8 +244,10 @@ func TestMacWireFixture(t *testing.T) {
 	client.SendKeyEvent(0x04, false, 0)
 	client.SendClipboardText("跨屏 🍎 测试")
 	client.SendFrame(buildJSONFrame(MsgDDCReport, DDCReport{ID: 4294967297, Success: true, Written: true, Before: 15, After: 18, Target: 18, Message: "HDMI"}))
+	client.SendFrame(buildFrame(MsgMouseStatus, []byte("2.4G 接收器")))
+	client.SendFrame(buildFrame(MsgLayoutRequest, []byte{1}))
 	var stream bytes.Buffer
-	for i := 0; i < 9; i++ {
+	for i := 0; i < 11; i++ {
 		select {
 		case packet := <-client.sendCh:
 			stream.Write(packet.data)
@@ -255,5 +257,129 @@ func TestMacWireFixture(t *testing.T) {
 	}
 	if err := os.WriteFile(target, stream.Bytes(), 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMouseTransport(t *testing.T) {
+	for _, tc := range []struct{ bus, name, want string }{
+		{"bluetooth", "Wireless Mouse", "蓝牙"},
+		{"USB", "2.4GHz Wireless Mouse", "2.4G 接收器"},
+		{"usb", "Logi Bolt Receiver", "2.4G 接收器"},
+		{"usb", "Wired Gaming Mouse", "有线 USB"},
+		{"usb", "HID-compliant mouse", "USB · 类型未确认"},
+		{"usb", "Wireless Receiver", "无线接收器"},
+		{"usb", "USB Touchpad", ""},
+		{"bluetooth", "Magic Trackpad", ""},
+	} {
+		if got := mouseKind(tc.bus, tc.name); got != tc.want {
+			t.Errorf("%s: %q", tc.name, got)
+		}
+	}
+}
+func TestReversedLayout(t *testing.T) {
+	for _, w := range []int32{844, 1024, 1920, 3840} {
+		g := screenGeometry(w)
+		if _, ok := g.hit(g.center, 340, false); ok {
+			t.Fatal("gap should be inert")
+		}
+		if _, ok := g.hit(g.centerX(true), 285, true); ok {
+			t.Fatal("header should be inert")
+		}
+		for _, left := range []bool{true, false} {
+			slot, ok := g.hit(g.centerX(left), 339, !left)
+			if !ok || slot != left {
+				t.Fatal("incorrect monitor hit")
+			}
+			sign := int32(1)
+			if !left {
+				sign = -1
+			}
+			for _, d := range []int32{-300, 0, 5, (g.span - 1) / 2, (g.span + 1) / 2, g.span, 1000} {
+				offset, swap := g.drag(left, d*sign)
+				if swap != (d*2 >= g.span) || offset != sign*min(g.span, max(0, d)) {
+					t.Fatal("incorrect drag preview", left, d)
+				}
+			}
+		}
+	}
+	if !crossesToMac(true, 1916, 4, 1920, true) || crossesToMac(true, 1, -5, 1920, true) || crossesToMac(true, 1918, 9, 1920, false) {
+		t.Fatal("left external edge")
+	}
+	if crossesToMac(false, 1916, 4, 1920, true) || !crossesToMac(false, 2, -4, 1920, true) {
+		t.Fatal("right external edge")
+	}
+	if windowsEntry(true, 1920) != 1907 || windowsEntry(false, 1920) != 12 {
+		t.Fatal("entry side")
+	}
+}
+func TestLayoutAndMousePayload(t *testing.T) {
+	c := NewLanClient()
+	var st StateSyncPayload
+	c.OnStateSync = func(s StateSyncPayload) { st = s }
+	c.dispatch(MsgStateSync, []byte(`{"mode":"win","focus":"win","lidOpen":true,"externalLeft":true,"macMouse":"有线 USB"}`))
+	if st.ExternalLeft == nil || !*st.ExternalLeft || st.MacMouse != "有线 USB" {
+		t.Fatal(st)
+	}
+	c.dispatch(MsgStateSync, []byte(`{"mode":"mac","focus":"mac","lidOpen":true}`))
+	if st.ExternalLeft != nil || st.MacMouse != "" {
+		t.Fatal(st)
+	}
+}
+func TestTransferSuccessRequiresReceipt(t *testing.T) {
+	if ackOK(0, 100, 100) || ackOK(6, 1, 2) || !ackOK(6, 0, 0) || !ackOK(6, 2048, 2048) {
+		t.Fatal("invalid file acknowledgement")
+	}
+	c := NewLanClient()
+	var results []int
+	c.OnFileProgress = func(name string, pct int, speed float64) { results = append(results, pct) }
+	c.SendFile("offline")
+	if len(results) != 1 || results[0] != -1 {
+		t.Fatal(results)
+	}
+}
+func TestEmptyAndDuplicateFiles(t *testing.T) {
+	dir := t.TempDir()
+	old := resolveDesktopDirFn
+	defer func() { resolveDesktopDirFn = old }()
+	resolveDesktopDirFn = func() string { return dir }
+	c := NewLanClient()
+	var updates []int
+	c.OnFileProgress = func(name string, pct int, speed float64) { updates = append(updates, pct) }
+	for _, size := range []int{0, 4, 99} {
+		a, b := net.Pipe()
+		done := make(chan struct{})
+		go func() { c.receiveFile(a); close(done) }()
+		hdr, _ := json.Marshal(FileHeaderPayload{"报告.txt", int64(size)})
+		data := append(binary.BigEndian.AppendUint32(nil, uint32(len(hdr))), hdr...)
+		if size > 0 {
+			data = append(data, []byte("test")...)
+		}
+		b.SetDeadline(time.Now().Add(2 * time.Second))
+		if _, err := b.Write(data); err != nil {
+			t.Fatal(err)
+		}
+		if size < 99 {
+			var ack [1]byte
+			if n, err := b.Read(ack[:]); n != 1 || err != nil || ack[0] != 6 {
+				t.Fatal("invalid receipt")
+			}
+		}
+		b.Close()
+		<-done
+		if (updates[len(updates)-1] == 100) != (size < 99) {
+			t.Fatal(updates)
+		}
+	}
+	first, e := os.ReadFile(filepath.Join(dir, "报告.txt"))
+	if e != nil || len(first) != 0 {
+		t.Fatal("overwrote empty file")
+	}
+	second, e := os.ReadFile(filepath.Join(dir, "报告 (1).txt"))
+	if e != nil || string(second) != "test" {
+		t.Fatal("duplicate lost")
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 2 {
+		t.Fatal("partial file left")
 	}
 }

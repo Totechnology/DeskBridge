@@ -25,23 +25,29 @@ const (
 	MsgKeyEvent      byte = 0x13
 	MsgClipboardText byte = 0x20
 	MsgClipboardPNG  byte = 0x21
+	MsgFileOffer     byte = 0x22
 	MsgDDCRequest    byte = 0x30
 	MsgDDCReport     byte = 0x31
 	MsgSwitchMode    byte = 0x08
+	MsgLayoutRequest byte = 0x09
+	MsgMouseStatus   byte = 0x0a
 )
 
 type HelloPayload struct {
-	Role    string `json:"role"`
-	Host    string `json:"host"`
-	Version string `json:"version"`
+	Role     string `json:"role"`
+	Host     string `json:"host"`
+	Version  string `json:"version"`
+	FilePull bool   `json:"filePull,omitempty"`
 }
 
 type StateSyncPayload struct {
-	Mode    string `json:"mode"`
-	LidOpen bool   `json:"lidOpen"`
-	Focus   string `json:"focus"`
-	KVM     *bool  `json:"kvmEnabled,omitempty"`
-	Status  string `json:"displayStatus,omitempty"`
+	Mode         string `json:"mode"`
+	LidOpen      bool   `json:"lidOpen"`
+	Focus        string `json:"focus"`
+	KVM          *bool  `json:"kvmEnabled,omitempty"`
+	Status       string `json:"displayStatus,omitempty"`
+	ExternalLeft *bool  `json:"externalLeft,omitempty"`
+	MacMouse     string `json:"macMouse,omitempty"`
 }
 
 type FocusChangePayload struct {

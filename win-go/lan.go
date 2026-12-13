@@ -66,6 +66,7 @@ type LanClient struct {
 	stopCh      chan struct{}
 	sendCh      chan outbound
 	wakeDialCh  chan struct{}
+	pullSlots   chan struct{}
 
 	OnConnected     func(ip string)
 	OnDisconnected  func(reason string)
@@ -90,6 +91,7 @@ func NewLanClient() *LanClient {
 		stopCh:      make(chan struct{}),
 		sendCh:      make(chan outbound, 512),
 		wakeDialCh:  make(chan struct{}, 1),
+		pullSlots:   make(chan struct{}, 2),
 	}
 }
 
@@ -228,6 +230,9 @@ func (c *LanClient) runConnectionLoop() {
 		c.mu.Lock()
 		c.conn = conn
 		c.connectedIP = targetIP
+		if addr, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+			c.connectedIP = addr.IP.String()
+		}
 		c.cachedMacIP = targetIP
 		c.mu.Unlock()
 
@@ -238,7 +243,7 @@ func (c *LanClient) runConnectionLoop() {
 		}
 
 		host, _ := os.Hostname()
-		c.SendFrame(buildJSONFrame(MsgHello, HelloPayload{Role: "win", Host: host, Version: "1.6.0"}))
+		c.SendFrame(buildJSONFrame(MsgHello, HelloPayload{Role: "win", Host: host, Version: "1.6.3", FilePull: true}))
 		if c.OnConnected != nil {
 			c.OnConnected(targetIP)
 		}
@@ -351,6 +356,10 @@ func (c *LanClient) discoverMacIPFast() string {
 }
 
 func (c *LanClient) receiveLoop(conn net.Conn) {
+	c.receiveFrames(conn, dialFilePeer)
+}
+
+func (c *LanClient) receiveFrames(conn net.Conn, dial func(net.Conn) (net.Conn, error)) {
 	header := make([]byte, 5)
 	for {
 		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
@@ -368,6 +377,10 @@ func (c *LanClient) receiveLoop(conn net.Conn) {
 			if _, err := io.ReadFull(conn, payload); err != nil {
 				return
 			}
+		}
+		if msgType == MsgFileOffer {
+			c.startFilePull(conn, payload, dial)
+			continue
 		}
 		c.dispatch(msgType, payload)
 	}
@@ -528,6 +541,11 @@ func (c *LanClient) runFileListener() {
 		if err != nil {
 			return
 		}
+		host, _, e := net.SplitHostPort(conn.RemoteAddr().String())
+		if e != nil || !c.IsConnected() || !net.ParseIP(host).Equal(net.ParseIP(c.ConnectedIP())) {
+			conn.Close()
+			continue
+		}
 		go c.receiveFile(conn)
 	}
 }
@@ -550,6 +568,7 @@ func uniqueDesktopPath(dir, fileName string) string {
 
 func (c *LanClient) receiveFile(conn net.Conn) {
 	defer conn.Close()
+	conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 	lenBuf := make([]byte, 4)
 	if _, err := io.ReadFull(conn, lenBuf); err != nil {
 		return
@@ -570,6 +589,9 @@ func (c *LanClient) receiveFile(conn net.Conn) {
 	destDir := resolveDesktopDirFn()
 	_ = os.MkdirAll(destDir, 0755)
 	safeName := filepath.Base(hdr.FileName)
+	if !filepath.IsLocal(safeName) || strings.ContainsAny(safeName, ":/\\") {
+		return
+	}
 	destPath := uniqueDesktopPath(destDir, safeName)
 
 	f, err := os.OpenFile(destPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
@@ -580,6 +602,9 @@ func (c *LanClient) receiveFile(conn net.Conn) {
 	defer func() {
 		_ = f.Close()
 		if !complete {
+			if c.OnFileProgress != nil {
+				c.OnFileProgress(safeName, -1, 0)
+			}
 			_ = os.Remove(destPath)
 		}
 	}()
@@ -592,6 +617,7 @@ func (c *LanClient) receiveFile(conn net.Conn) {
 		if rem := hdr.FileSize - received; rem < toRead {
 			toRead = rem
 		}
+		conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 		n, err := conn.Read(buf[:toRead])
 		if n > 0 {
 			if _, err := f.Write(buf[:n]); err != nil {
@@ -605,7 +631,7 @@ func (c *LanClient) receiveFile(conn net.Conn) {
 			mbps := (float64(received) / 1048576.0) / elapsed
 			pct := int(received * 100 / max64(1, hdr.FileSize))
 			if c.OnFileProgress != nil {
-				c.OnFileProgress("[Mac→桌面] "+safeName, pct, mbps)
+				c.OnFileProgress("[Mac→桌面] "+safeName, min(pct, 99), mbps)
 			}
 		}
 		if err != nil {
@@ -622,21 +648,30 @@ func (c *LanClient) receiveFile(conn net.Conn) {
 		elapsed = 0.05
 	}
 	mbps := (float64(received) / 1048576.0) / elapsed
+	if c.OnFileProgress != nil {
+		c.OnFileProgress("已保存到桌面 · "+filepath.Base(destPath), 100, mbps)
+	}
 	if c.OnLog != nil {
 		c.OnLog("FILE", fmt.Sprintf("接收完成（已保存至桌面）: %s (%.1f MB/s)", filepath.Base(destPath), mbps))
 	}
 }
 
 func (c *LanClient) SendFile(filePath string) {
+	success := false
+	defer func() {
+		if !success && c.OnFileProgress != nil {
+			c.OnFileProgress(filepath.Base(filePath), -1, 0)
+		}
+	}()
 	ip := c.ConnectedIP()
-	if ip == "--" {
+	if ip == "--" || !c.IsConnected() {
 		if c.OnLog != nil {
 			c.OnLog("FILE", "无法发送：未连接到 MacBook")
 		}
 		return
 	}
 	fi, err := os.Stat(filePath)
-	if err != nil || fi.IsDir() {
+	if err != nil || !fi.Mode().IsRegular() {
 		return
 	}
 	f, err := os.Open(filePath)
@@ -645,7 +680,7 @@ func (c *LanClient) SendFile(filePath string) {
 	}
 	defer f.Close()
 
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", ip, FilePort), 5*time.Second)
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(ip, fmt.Sprint(FilePort)), 5*time.Second)
 	if err != nil {
 		if c.OnLog != nil {
 			c.OnLog("FILE", "连接文件端口失败: "+err.Error())
@@ -657,6 +692,7 @@ func (c *LanClient) SendFile(filePath string) {
 	hdrBytes, _ := json.Marshal(FileHeaderPayload{FileName: fi.Name(), FileSize: fi.Size()})
 	lenBuf := make([]byte, 4)
 	binary.BigEndian.PutUint32(lenBuf, uint32(len(hdrBytes)))
+	conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
 	if _, err := conn.Write(append(lenBuf, hdrBytes...)); err != nil {
 		return
 	}
@@ -667,8 +703,9 @@ func (c *LanClient) SendFile(filePath string) {
 	for {
 		n, err := f.Read(buf)
 		if n > 0 {
+			conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
 			if _, werr := conn.Write(buf[:n]); werr != nil {
-				break
+				return
 			}
 			sent += int64(n)
 			elapsed := time.Since(start).Seconds()
@@ -692,14 +729,15 @@ func (c *LanClient) SendFile(filePath string) {
 	mbps := (float64(sent) / 1048576.0) / elapsed
 	var ack [1]byte
 	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-	if _, err := io.ReadFull(conn, ack[:]); err != nil || ack[0] != 0x06 || sent != fi.Size() {
+	if _, err := io.ReadFull(conn, ack[:]); err != nil || !ackOK(ack[0], sent, fi.Size()) {
 		if c.OnLog != nil {
 			c.OnLog("FILE", "未收到 Mac 文件回执: "+fi.Name())
 		}
 		return
 	}
+	success = true
 	if c.OnFileProgress != nil {
-		c.OnFileProgress("[发往Mac桌面] "+fi.Name(), 100, mbps)
+		c.OnFileProgress("已送达 Mac · "+fi.Name(), 100, mbps)
 	}
 	if c.OnLog != nil {
 		c.OnLog("FILE", fmt.Sprintf("已发往 Mac 桌面: %s (%.1f MB/s)", fi.Name(), mbps))

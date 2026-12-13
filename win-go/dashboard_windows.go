@@ -46,7 +46,7 @@ var (
 
 const (
 	canvasWidth  = 844
-	canvasHeight = 610
+	canvasHeight = 670
 	buttonStyle  = 0x0001000B // WS_TABSTOP | BS_OWNERDRAW
 )
 
@@ -113,13 +113,13 @@ func (a *App) layout() {
 	move := func(hw uintptr, x, y, width, height int32) {
 		moveWindow.Call(hw, uintptr(x), uintptr(y), uintptr(width), uintptr(height), 1)
 	}
-	move(a.buttons[idWin], w-320, 102, 132, 44)
-	move(a.buttons[idMac], w-180, 102, 132, 44)
-	move(a.buttons[idBtnSendFile], w/2-148, 317, 96, 36)
-	move(a.buttons[idBtnApplyIP], w-128, 340, 80, 32)
-	move(a.buttons[idChkAutoStart], w-194, 405, 148, 28)
-	move(a.txtMacIP, w/2+35, 347, w/2-180, 21)
-	move(a.listLog, 46, 444, w-92, h-490)
+	move(a.buttons[idWin], w-320, 93, 132, 44)
+	move(a.buttons[idMac], w-180, 93, 132, 44)
+	move(a.buttons[idBtnSendFile], w/2-148, 427, 96, 36)
+	move(a.buttons[idBtnApplyIP], w-128, 450, 80, 32)
+	move(a.buttons[idChkAutoStart], w-194, 515, 148, 28)
+	move(a.txtMacIP, w/2+35, 457, w/2-180, 21)
+	move(a.listLog, 46, 554, w-92, h-600)
 	a.refreshUI()
 }
 func (a *App) refreshUI() {
@@ -183,7 +183,7 @@ func (a *App) paint(hwnd uintptr) {
 	fillRect.Call(dc, uintptr(unsafe.Pointer(&b)), a.bgBrush)
 	drawIcon.Call(dc, 26, 16, a.hIcon, 32, 32, 0, 0, 3)
 	label(dc, a.fontTitle, ink, box(68, 13, 145, 36), "DeskBridge", 0)
-	label(dc, a.fontMono, dim, box(207, 16, 105, 32), "v1.6.0", 0)
+	label(dc, a.fontMono, dim, box(207, 16, 105, 32), "v1.6.3", 0)
 
 	online := a.lan.IsConnected() && a.synced
 	status, dot := "正在查找 Mac", amber
@@ -221,29 +221,28 @@ func (a *App) paint(hwnd uintptr) {
 	label(dc, a.fontBody, dim, box(w-220, 17, 196, 28), status, 0)
 
 	hero := rgb(28, 43, 65)
-	pill(dc, box(24, 64, w-48, 120), 16, hero, rgb(53, 78, 107))
+	pill(dc, box(24, 64, w-48, 100), 16, hero, rgb(53, 78, 107))
 	// Monitor glyph with the same blue / indigo mode accents as macOS.
-	pill(dc, box(48, 98, 68, 44), 6, accent, accent)
-	pill(dc, box(51, 101, 62, 38), 4, hero, hero)
-	pill(dc, box(80, 141, 4, 8), 1, accent, accent)
-	pill(dc, box(67, 148, 30, 3), 1, accent, accent)
-	label(dc, a.fontTitle, ink, box(140, 88, w-475, 38), title, 0)
-	label(dc, a.fontBody, accent, box(140, 128, w-475, 26), sub, 0)
+	pill(dc, box(48, 88, 68, 44), 6, accent, accent)
+	pill(dc, box(51, 91, 62, 38), 4, hero, hero)
+	pill(dc, box(80, 131, 4, 8), 1, accent, accent)
+	pill(dc, box(67, 138, 30, 3), 1, accent, accent)
+	label(dc, a.fontTitle, ink, box(140, 78, w-475, 38), title, 0)
+	label(dc, a.fontBody, accent, box(140, 118, w-475, 26), sub, 0)
 	for i, m := range [][2]string{{"键鼠焦点", focus}, {"网络延迟", latency}, {"MacBook 屏盖", lid}} {
 		cw := (w - 72) / 3
 		x := 24 + int32(i)*(cw+12)
-		pill(dc, box(x, 196, cw, 84), 13, panel, stroke)
-		label(dc, a.fontBody, dim, box(x+20, 206, cw-40, 24), m[0], 0)
-		label(dc, a.fontTitle, ink, box(x+20, 231, cw-40, 36), m[1], 0)
+		pill(dc, box(x, 174, cw, 72), 13, panel, stroke)
+		label(dc, a.fontBody, dim, box(x+20, 180, cw-40, 24), m[0], 0)
+		label(dc, a.fontTitle, ink, box(x+20, 204, cw-40, 36), m[1], 0)
 	}
-	pill(dc, box(24, 292, w/2-30, 96), 13, panel, stroke)
-	label(dc, a.fontBody, ink, box(46, 308, 170, 25), "桌面快传", 0)
-	label(dc, a.fontBody, dim, box(46, 339, w/2-205, 28), a.fileText, 0)
-	pill(dc, box(w/2+6, 292, w/2-30, 96), 13, panel, stroke)
-	label(dc, a.fontBody, ink, box(w/2+26, 305, w/2-66, 26), "Mac IP     ·     留空自动发现", 0)
-	pill(dc, box(w/2+26, 340, w/2-166, 32), 7, rgb(17, 23, 34), stroke)
-	pill(dc, box(24, 400, w-48, h-424), 13, panel, stroke)
-	label(dc, a.fontBody, ink, box(46, 407, w-270, 24), "活动记录", 0)
+	a.drawLayout(dc, w)
+	a.drawTransfer(dc, w)
+	pill(dc, box(w/2+6, 402, w/2-30, 96), 13, panel, stroke)
+	label(dc, a.fontBody, ink, box(w/2+26, 415, w/2-66, 26), "Mac IP     ·     留空自动发现", 0)
+	pill(dc, box(w/2+26, 450, w/2-166, 32), 7, rgb(17, 23, 34), stroke)
+	pill(dc, box(24, 510, w-48, h-534), 13, panel, stroke)
+	label(dc, a.fontBody, ink, box(46, 517, w-270, 24), "活动记录", 0)
 	bitBlt.Call(target, 0, 0, uintptr(w), uintptr(h), dc, 0, 0, 0x00CC0020)
 	selectObj.Call(dc, old)
 	deleteObj.Call(bmp)

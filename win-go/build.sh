@@ -7,7 +7,7 @@ export GOOS=windows GOARCH=amd64 CGO_ENABLED=0
 mkdir -p ../win/dist installer/payload
 python3 make_syso.py ../win/AppIcon.ico rsrc_windows_amd64.syso
 cp rsrc_windows_amd64.syso installer/
-go build -trimpath -ldflags="-s -w -H=windowsgui" -o ../win/dist/DeskBridgeWin-1.6.0.exe .
-cp ../win/dist/DeskBridgeWin-1.6.0.exe ../win/dist/DeskBridgeWin.exe
+go build -trimpath -ldflags="-s -w -H=windowsgui" -o ../win/dist/DeskBridgeWin-1.6.3.exe .
+cp ../win/dist/DeskBridgeWin-1.6.3.exe ../win/dist/DeskBridgeWin.exe
 cp ../win/dist/DeskBridgeWin.exe installer/payload/
-(cd installer && go build -trimpath -ldflags="-s -w -H=windowsgui" -o ../../win/dist/DeskBridgeWin-Setup-1.6.0.exe .)
+(cd installer && go build -trimpath -ldflags="-s -w -H=windowsgui" -o ../../win/dist/DeskBridgeWin-Setup-1.6.3.exe .)
