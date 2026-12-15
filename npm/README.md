@@ -10,7 +10,7 @@ npx -y deskbridge
 
 1. 检测当前系统与架构（macOS arm64 / Windows x64）
 2. 从 GitHub Releases 下载对应的安装包
-3. 校验 SHA-256（内置 v1.6.3 校验表，其他版本读取 Release 的 `SHA256SUMS`）
+3. 校验 SHA-256（内置 v1.7.0 校验表，其他版本读取 Release 的 `SHA256SUMS`）
 4. 静默安装到标准位置
 
 不会自动启动应用。不会提问。全部结果可机器解析。
@@ -19,8 +19,8 @@ npx -y deskbridge
 
 | 平台 | 默认资产 | 安装位置 |
 | :--- | :--- | :--- |
-| macOS 14+ arm64 | `DeskBridge-1.6.3-arm64.dmg` | `/Applications/DeskBridge.app` |
-| Windows x64 | `DeskBridgeWin-1.6.3.exe`（绿色版） | `%LOCALAPPDATA%\DeskBridgeWin\DeskBridgeWin.exe` |
+| macOS 14+ arm64 | `DeskBridge-1.7.0-arm64.dmg` | `/Applications/DeskBridge.app` |
+| Windows x64 | `DeskBridgeWin-1.7.0.exe`（绿色版） | `%LOCALAPPDATA%\DeskBridgeWin\DeskBridgeWin.exe` |
 
 macOS 会挂载 DMG、复制应用、移除 quarantine（因为使用本地临时签名，未做 Apple 公证）。Windows 绿色版会写入当前用户开机自启并创建桌面 / 开始菜单快捷方式。安装前若已有旧版本，会改名为 `.backup-<时间戳>` 保留，不会直接删除。
 
@@ -41,7 +41,7 @@ npx -y deskbridge [命令] [选项]
 
 | 选项 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `--release <v>` | `1.6.3` | 指定版本 |
+| `--release <v>` | `1.7.0` | 指定版本 |
 | `--repo <owner/name>` | `Totechnology/DeskBridge` | GitHub 仓库；也可用环境变量 `DESKBRIDGE_REPO` |
 | `--portable` | 开启 | Windows 绿色版静默安装 |
 | `--setup` | 关闭 | Windows 改为 Setup 向导（GUI，需人工点击） |
@@ -75,7 +75,7 @@ npx -y deskbridge install --yes --json
 支持 `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` 环境变量（含 HTTPS CONNECT 隧道）。完全离线环境可先手动下载安装包，再用：
 
 ```bash
-npx -y deskbridge --file ./DeskBridge-1.6.3-arm64.dmg
+npx -y deskbridge --file ./DeskBridge-1.7.0-arm64.dmg
 ```
 
 ## 许可证

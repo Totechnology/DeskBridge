@@ -46,8 +46,8 @@ func runHidden(name string, args ...string) {
 
 func main() {
 	choice := msgBox(
-		"DeskBridge Win 1.6.3 安装向导",
-		"即将安装 DeskBridge Win v1.6.3 (2.5G 硬件协同守护端)：\n\n"+
+		"DeskBridge Win 1.7.0 安装向导",
+		"即将安装 DeskBridge Win v1.7.0 (2.5G 硬件协同守护端)：\n\n"+
 			"• 安装路径：%LOCALAPPDATA%\\DeskBridgeWin\\DeskBridgeWin.exe\n"+
 			"• 创建桌面快捷方式 & 开始菜单快捷方式\n"+
 			"• 开启开机静默自启动后台常驻（支持单实例防重开、极速重连、文件直传桌面）\n"+

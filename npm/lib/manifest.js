@@ -2,12 +2,17 @@
 
 const path = require('node:path');
 
-const VERSION = '1.6.3';
+const VERSION = '1.7.0';
 
 // Known-good SHA-256 values from the verified build for each release.
 // For versions not in this table the installer fetches SHA256SUMS from the
 // GitHub Release itself, so bumping the version never breaks verification.
 const KNOWN = {
+  '1.7.0': {
+    'DeskBridge-1.7.0-arm64.dmg': 'b657ceee58cc5e7abdc55a45551efe6106e3adaa807c4731ae9ec3e8fcd7f197',
+    'DeskBridgeWin-Setup-1.7.0.exe': '3566fbdab42466ac1a450abf0e64d0b0a5c53dabcd6b5118aa2161985b667f65',
+    'DeskBridgeWin-1.7.0.exe': '27637da6abf5f5f3bc54112fa2048de1b463bda7865c182d9fe0789076869f47',
+  },
   '1.6.3': {
     'DeskBridge-1.6.3-arm64.dmg': '834eba3ab5d7017fa5b03fa1b00d45629673681feb6c45577f73300becc5a9fc',
     'DeskBridgeWin-Setup-1.6.3.exe': '61c88b331df0c70958dc633228f57a3a962def95fe6bfdfd93ea8b406ab55022',

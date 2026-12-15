@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-End-to-End Integration Test against the live running macOS DeskBridge v1.6.3 binary.
+End-to-End Integration Test against the live running macOS DeskBridge v1.7.0 binary.
 Verifies:
   1. UDP 47892 LAN auto-discovery
   2. Windows boot auto-takeover (Mac automatically switches to Win Mode DP 1.4 & focus=win)
@@ -47,7 +47,7 @@ def recv_frame(sock: socket.socket):
     return msg_type, payload
 
 def main():
-    print("=== DeskBridge v1.6.3 Live E2E Test Suite ===")
+    print("=== DeskBridge v1.7.0 Live E2E Test Suite ===")
 
     # 1. UDP Discovery
     u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -61,7 +61,7 @@ def main():
     # 2. TCP Connect + Win Boot Auto-Takeover (Mac must switch to mode=win, focus=win!)
     s = socket.create_connection((HOST, CTRL_PORT), timeout=5.0)
     s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-    hello = json.dumps({"role": "win", "host": "TEST-WIN-PC", "version": "1.6.3"}).encode()
+    hello = json.dumps({"role": "win", "host": "TEST-WIN-PC", "version": "1.7.0"}).encode()
     send_frame(s, 0x01, hello)
 
     got_state = None
@@ -95,7 +95,7 @@ def main():
 
     # 5. Clipboard sync Win -> Mac (verify with real pbpaste!)
     orig_clip = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
-    marker = f"DeskBridge-v1.6.3-E2E-{int(time.time())}"
+    marker = f"DeskBridge-v1.7.0-E2E-{int(time.time())}"
     send_frame(s, 0x20, marker.encode())
     time.sleep(0.5)
     mac_clip = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout

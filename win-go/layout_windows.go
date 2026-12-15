@@ -62,16 +62,16 @@ var setCursor = user32.NewProc("SetCursor")
 func (a *App) screenGeometry() screenRow {
 	var b rect
 	getClientRect.Call(a.hwnd, uintptr(unsafe.Pointer(&b)))
-	return screenGeometry(max(canvasWidth, b.right))
+	return screenGeometry(max(canvasWidth, b.right) - sidebar)
 }
 func (a *App) screenCursor() bool {
-	if a.hwnd == 0 {
+	if a.hwnd == 0 || a.page > 2 {
 		return false
 	}
 	var p POINT
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
 	toClient.Call(a.hwnd, uintptr(unsafe.Pointer(&p)))
-	if _, hit := a.screenGeometry().hit(p.X, p.Y, a.externalLeft); !a.dragScreen && !hit {
+	if _, hit := a.screenGeometry().hit(p.X-sidebar, p.Y, a.externalLeft); !a.dragScreen && !hit {
 		return false
 	}
 	id := uintptr(32649) // IDC_HAND

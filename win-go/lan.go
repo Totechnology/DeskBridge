@@ -243,7 +243,7 @@ func (c *LanClient) runConnectionLoop() {
 		}
 
 		host, _ := os.Hostname()
-		c.SendFrame(buildJSONFrame(MsgHello, HelloPayload{Role: "win", Host: host, Version: "1.6.3", FilePull: true}))
+		c.SendFrame(buildJSONFrame(MsgHello, HelloPayload{Role: "win", Host: host, Version: "1.7.0", FilePull: true}))
 		if c.OnConnected != nil {
 			c.OnConnected(targetIP)
 		}

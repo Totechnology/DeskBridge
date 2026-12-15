@@ -98,8 +98,23 @@ final class InputController: @unchecked Sendable {
         return CGPoint(x: b.maxX - 6, y: b.midY)
     }
 
+    var mapping = ModifierMap()
+    private var incoming = Set<UInt16>()
+    private var outgoing = Set<UInt16>()
+    private var receiveMap = ModifierMap()
+    private var sendMap = ModifierMap()
+    private var remoteFlags: CGEventFlags = []
+    private func releaseKeys() {
+        for h in incoming.sorted() { injectKeyEvent(hidUsage: h, isDown: false, modifiers: 0) }
+        incoming.removeAll()
+        remoteFlags = []
+        for h in outgoing.sorted() { onForwardKey?(sendMap.key(h, inverse: true), false, 0) }
+        outgoing.removeAll()
+    }
+
     func updateRouting(forwardToWin: Bool, allowEdgeCrossing: Bool, acceptRemote: Bool) {
         let forwardToWin = forwardToWin && eventTap != nil
+        if (self.forwardToWin && !forwardToWin) || (self.acceptRemote && (!acceptRemote || forwardToWin)) { releaseKeys() }
         if self.acceptRemote && (!acceptRemote || forwardToWin) {
             for button in pointer.held { injectMouseButton(button: button, isDown: false) }
             pointer = RemotePointer()
@@ -141,7 +156,7 @@ final class InputController: @unchecked Sendable {
         let types: [CGEventType] = [
             .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
             .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
-            .otherMouseDown, .otherMouseUp, .scrollWheel, .keyDown, .keyUp
+            .otherMouseDown, .otherMouseUp, .scrollWheel, .keyDown, .keyUp, .flagsChanged
         ]
         var mask: CGEventMask = 0
         for t in types {
@@ -194,7 +209,7 @@ final class InputController: @unchecked Sendable {
 
         // Ignore synthetic events injected by ourselves from Windows peripherals!
         if event.getIntegerValueField(.eventSourceUserData) == Self.injectedEventMagic {
-            let release = type == .leftMouseUp || type == .rightMouseUp || type == .otherMouseUp
+            let release = type == .leftMouseUp || type == .rightMouseUp || type == .otherMouseUp || type == .keyUp || type == .flagsChanged
             return (acceptRemote || release) ? Unmanaged.passUnretained(event) : nil
         }
 
@@ -259,11 +274,16 @@ final class InputController: @unchecked Sendable {
                 let dx = Int32(event.getIntegerValueField(.scrollWheelEventDeltaAxis2))
                 onForwardMouseScroll?(dx, dy)
                 return nil
-            case .keyDown, .keyUp:
+            case .keyDown, .keyUp, .flagsChanged:
                 let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
                 if let hid = HIDKeyMap.macToHID[keyCode] {
                     let mods = encodeModifiers(event.flags)
-                    onForwardKey?(hid, type == .keyDown, mods)
+                    let bit = ModifierMap.bit(hid)
+                    if type == .flagsChanged && bit == 0 { return Unmanaged.passUnretained(event) }
+                    let down = type == .flagsChanged ? (mods & bit != 0 && !outgoing.contains(hid)) : type == .keyDown
+                    if outgoing.isEmpty { sendMap = mapping }
+                    if down { outgoing.insert(hid) } else { outgoing.remove(hid) }
+                    onForwardKey?(sendMap.key(hid, inverse: true), down, sendMap.flags(mods, inverse: true))
                 }
                 return nil
             default:
@@ -331,6 +351,7 @@ final class InputController: @unchecked Sendable {
         guard let ev = CGEvent(mouseEventSource: remoteSource, mouseType: type,
                                mouseCursorPosition: point, mouseButton: button) else { return }
         ev.setIntegerValueField(.eventSourceUserData, value: Self.injectedEventMagic)
+        ev.flags.formUnion(remoteFlags)
         ev.setIntegerValueField(.mouseEventDeltaX, value: dx)
         ev.setIntegerValueField(.mouseEventDeltaY, value: dy)
         if type != .mouseMoved { ev.setIntegerValueField(.mouseEventClickState, value: 1) }
@@ -356,17 +377,26 @@ final class InputController: @unchecked Sendable {
 
         if let ev = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0) {
             ev.setIntegerValueField(.eventSourceUserData, value: Self.injectedEventMagic)
+            ev.flags.formUnion(remoteFlags)
             ev.post(tap: .cghidEventTap)
         }
     }
 
+    #if HEADLESS_TEST
+    var keyObserver: ((CGEvent) -> Void)?
+    #endif
     func injectKeyEvent(hidUsage: UInt16, isDown: Bool, modifiers: UInt8) {
         lock.lock()
         let forwarding = forwardToWin
         lock.unlock()
         guard acceptRemote && !forwarding else { return }
 
-        guard let macCode = HIDKeyMap.hidToMac[hidUsage] else { return }
+        if incoming.isEmpty { receiveMap = mapping }
+        let mapped = receiveMap.key(hidUsage)
+        guard let macCode = HIDKeyMap.hidToMac[mapped] else { return }
+        if isDown { incoming.insert(hidUsage) } else { incoming.remove(hidUsage) }
+        let held = incoming.reduce(UInt8(0)) { $0 | ModifierMap.bit($1) }
+        let modifiers = receiveMap.flags(held | (modifiers & ~ModifierMap.bit(hidUsage)))
         if let ev = CGEvent(keyboardEventSource: nil, virtualKey: macCode, keyDown: isDown) {
             ev.setIntegerValueField(.eventSourceUserData, value: Self.injectedEventMagic)
             var flags: CGEventFlags = []
@@ -374,8 +404,14 @@ final class InputController: @unchecked Sendable {
             if modifiers & 0x02 != 0 { flags.insert(.maskShift) }
             if modifiers & 0x04 != 0 { flags.insert(.maskAlternate) }
             if modifiers & 0x08 != 0 { flags.insert(.maskCommand) }
+            if ModifierMap.bit(mapped) != 0 { ev.type = .flagsChanged }
+            remoteFlags = flags
             ev.flags = flags
+            #if HEADLESS_TEST
+            keyObserver?(ev)
+            #else
             ev.post(tap: .cghidEventTap)
+            #endif
         }
     }
 

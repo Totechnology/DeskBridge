@@ -41,7 +41,7 @@ function requestOnce(url, { method = 'GET', headers = {}, timeout = 120000 } = {
         port: target.port || undefined,
         method,
         path: target.pathname + target.search,
-        headers: { 'User-Agent': 'deskbridge-npm-installer/1.6.3', ...headers },
+        headers: { 'User-Agent': 'deskbridge-npm-installer/1.7.0', ...headers },
       };
       doRequest(opts, resolve);
       return;
@@ -73,7 +73,7 @@ function requestOnce(url, { method = 'GET', headers = {}, timeout = 120000 } = {
         port: target.port || 443,
         method,
         path: target.pathname + target.search,
-        headers: { 'User-Agent': 'deskbridge-npm-installer/1.6.3', ...headers },
+        headers: { 'User-Agent': 'deskbridge-npm-installer/1.7.0', ...headers },
       };
       doRequest(opts, resolve);
     });

@@ -5,11 +5,11 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-1e7a55.svg)](LICENSE)
 [![macOS 14+ arm64](https://img.shields.io/badge/macOS-14%2B%20arm64-1565a8.svg)](https://github.com/Totechnology/DeskBridge/releases)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-1565a8.svg)](https://github.com/Totechnology/DeskBridge/releases)
-[![Release](https://img.shields.io/badge/release-v1.6.3-8a5f14.svg)](https://github.com/Totechnology/DeskBridge/releases/tag/v1.6.3)
+[![Release](https://img.shields.io/badge/release-v1.7.0-8a5f14.svg)](https://github.com/Totechnology/DeskBridge/releases/tag/v1.7.0)
 
 DeskBridge 让一台 MacBook 和一台 Windows 电脑共用同一台外接显示器。切到 Windows 模式时，Mac 合盖、外屏交给 Windows 独占；切回 Mac 模式时，外屏恢复为 Mac 的扩展桌面。无需 KVM 硬件，走可信局域网，2.5G 有线网络体验最佳。
 
-**当前版本：1.6.3 · MIT 协议 · 开源免费**
+**当前版本：1.7.0 · MIT 协议 · 开源免费**
 
 ---
 
@@ -29,24 +29,30 @@ DeskBridge 让一台 MacBook 和一台 Windows 电脑共用同一台外接显示
 
 两端在线时任一端都能调整位置，Mac 保存最终排列。Windows 离线拖动会记录待同步的排列，重连后提交。如果两端离线时都改动过，以 Windows 尚未提交的排列为准。
 
+## 键盘映射
+请先在 Mac 菜单栏和 Windows 托盘退出旧版，两端均安装 1.7.0。Mac 需要辅助功能权限。
+在任一端打开“键鼠与跨屏边缘”里的“键盘映射”。Mac 用下拉菜单，Windows 点击每一行的目标键。选中已占用的目标会交换两行，点击“恢复默认”可重置。
+默认 Ctrl ↔ Control，Win ↔ Option，Alt ↔ Command，Shift ↔ Shift。左右键共用映射，位置保留。仅在跨屏控制时生效。已按住的组合键松开后再应用新设置。Windows 离线修改在连接后提交。
+例如，用 Windows 键盘操作 Mac 时，Alt+C 复制，Alt+V 粘贴，Alt+Tab 切换应用。想用 Ctrl+C 复制，可把 Ctrl 对应的目标选成 Command。Windows 的 Ctrl+Alt+Esc 固定按物理键收回控制。
+
 ## 安装
 
 1.6.3 调整了 Mac → Windows 的文件连接方向。两端升级后，Mac 发出通知，Windows 自动连回 Mac 获取文件，不依赖 Windows 入站文件端口。若仅升级一端，仍会沿用旧路径。
 
-从 [GitHub Releases](https://github.com/Totechnology/DeskBridge/releases/tag/v1.6.3) 下载两端安装包并核对 SHA256SUMS。
+本次为本地构建。请使用随附的 1.7.0 安装文件。源码内包含 npm 安装器，公开发布前请使用本地文件进行验证。
 
 | 平台 | 文件 | 说明 |
 | :--- | :--- | :--- |
-| macOS 14+ Apple Silicon | `DeskBridge-1.6.3-arm64.dmg` | 拖入「应用程序」。本地临时签名，未经 Apple 公证 |
-| Windows x64 | `DeskBridgeWin-Setup-1.6.3.exe` | 安装向导：快捷方式、开机自启、防火墙规则 |
-| Windows x64 | `DeskBridgeWin-1.6.3.exe` | 绿色版单文件，二选一即可 |
-| 源码 | `DeskBridge-1.6.3-source.zip` | 自行构建用 |
+| macOS 14+ Apple Silicon | `DeskBridge-1.7.0-arm64.dmg` | 拖入「应用程序」。本地临时签名，未经 Apple 公证 |
+| Windows x64 | `DeskBridgeWin-Setup-1.7.0.exe` | 安装向导：快捷方式、开机自启、防火墙规则 |
+| Windows x64 | `DeskBridgeWin-1.7.0.exe` | 绿色版单文件，二选一即可 |
+| 源码 | `DeskBridge-1.7.0-source.zip` | 自行构建用 |
 
-两个 Windows 程序都未做商业代码签名，首次运行可能出现 SmartScreen 提示。请先核对来源与哈希。校验值见 Release 的 `SHA256SUMS` 与 `Checks-1.6.3.txt`。
+两个 Windows 程序都未做商业代码签名，首次运行可能出现 SmartScreen 提示。请先核对来源与哈希。校验值见 Release 的 `SHA256SUMS` 与 `Checks-1.7.0.txt`。
 
 ## 快速上手
 
-1. **两端都升级到 1.6.3** — 先在两台电脑上从菜单栏 / 托盘彻底退出旧版本，再安装新版本。
+1. **两端都升级到 1.7.0** — 先在两台电脑上从菜单栏 / 托盘彻底退出旧版本，再安装新版本。
 2. **接好显示器** — 共用屏设为 Windows 主显示器，显示器菜单开启 DDC/CI。**Windows 接 DP，Mac 接 HDMI**。
 3. **确认输入值** — 在 Mac 控制台「显示器 & DDC/CI」检查输入值。DP 1 通常是 15，HDMI 1 为 17，HDMI 2 为 18。手动设置优先于 EDID 推断。
 4. **连同一网络** — 两端接同一个可信局域网。自动发现失败时，在 Windows 控制台手填 Mac IP。
@@ -86,7 +92,7 @@ DeskBridge 让一台 MacBook 和一台 Windows 电脑共用同一台外接显示
 需要 Swift 6、Go 1.23、Python 3。历史 `win/` 下的 C# 与 Inno Setup 文件为旧实现，当前发布代码在 `mac/Sources/DeskBridge` 与 `win-go`。
 
 ```bash
-bash mac/build-app.sh          # 生成 mac/dist/DeskBridge-1.6.3-arm64.dmg
+bash mac/build-app.sh          # 生成 mac/dist/DeskBridge-1.7.0-arm64.dmg
 bash win-go/build.sh           # 生成 Windows EXE 与 Setup（需在 macOS 上交叉编译）
 bash tests/check.sh            # Go 竞态检测 + Windows 静态检查 + Swift 无界面测试
 python3 tests/verify_release.py # 校验发布包版本、签名、内嵌内容与哈希
@@ -112,7 +118,7 @@ npx -y deskbridge install --yes --json
 | `win-go/` | Windows Go 客户端源码、安装器、构建脚本 |
 | `npm/` | `deskbridge` npm 一键安装器源码（零依赖） |
 | `docs/` | 截图、Agent 集成说明、发布检查清单 |
-| `release/1.6.3/verified/` | 已校验的发布产物与 SHA256SUMS（上传 Release 用） |
+| `release/1.7.0/verified/` | 已校验的发布产物与 SHA256SUMS（上传 Release 用） |
 | `tests/` | 静态检查、竞态检测、发布校验、可选 E2E |
 | `assets/` | 应用图标与生成脚本 |
 

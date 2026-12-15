@@ -527,6 +527,30 @@ struct MissionControlView: View {
                 .font(.title3.bold())
             topologyCard
             peripheralRoutingCard
+            GroupBox {
+                VStack(spacing: 10) {
+                    HStack {
+                        Text("键盘映射").font(.headline)
+                        Spacer()
+                        Button("恢复默认") { coordinator.changeKeys(ModifierMap.defaults) }
+                    }
+                    ForEach(0..<4, id: \.self) { i in
+                        HStack {
+                            Text(["Ctrl", "Shift", "Alt", "Win"][i]).frame(width: 68, alignment: .leading)
+                            Image(systemName: "arrow.left.arrow.right").foregroundStyle(.secondary)
+                            Picker("对应键", selection: Binding(get: { coordinator.mapping.values[i] },
+                                set: { coordinator.changeKeys(coordinator.mapping.assign(i, to: $0)) })) {
+                                ForEach(0..<4, id: \.self) { j in
+                                    Text(["⌃ Control", "⇧ Shift", "⌥ Option", "⌘ Command"][j]).tag(j)
+                                }
+                            }.labelsHidden().frame(width: 158)
+                            Spacer()
+                        }
+                    }
+                    Text("跨屏双向生效，左右键沿用同一组设置。选中已占用的键会自动互换。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.padding(8)
+            }
             Toggle("启用局域网键鼠共享", isOn: $coordinator.kvmEnabled)
             HStack {
                 Text("辅助功能权限状态：")

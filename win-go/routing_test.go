@@ -235,7 +235,7 @@ func TestMacWireFixture(t *testing.T) {
 	defer a.Close()
 	defer b.Close()
 	client.conn = a
-	client.SendFrame(buildJSONFrame(MsgHello, HelloPayload{"win", "WIN-TEST", "1.6.3", true}))
+	client.SendFrame(buildJSONFrame(MsgHello, HelloPayload{"win", "WIN-TEST", "1.7.0", true}))
 	client.SendFocusChange("mac", 0.25)
 	client.SendMouseButton(0, true)
 	client.SendMouseMove(-389, 276)

@@ -33,7 +33,7 @@ struct DeskBridgeApp: App {
     @StateObject private var coordinator = StateCoordinator()
 
     var body: some Scene {
-        Window("DeskBridge 1.6.3 — 硬件主控台", id: "main-console") {
+        Window("DeskBridge 1.7.0 — 硬件主控台", id: "main-console") {
             MissionControlView(coordinator: coordinator)
                 .frame(minWidth: 960, minHeight: 680)
         }

@@ -21,6 +21,7 @@ final class NetworkBridge: @unchecked Sendable {
     private var peerHostIP: String?
 
     // Callbacks (dispatched on background queue; coordinator hops to MainActor)
+    var onKeyMap: (([Int]) -> Void)?
     var onLayoutRequest: ((Bool) -> Void)?
     var onMouseStatus: ((String) -> Void)?
     var onPeerConnected: ((String, String) -> Void)?
@@ -195,6 +196,9 @@ final class NetworkBridge: @unchecked Sendable {
             peerExitedGracefully = true
             activeConnection?.cancel()
             handleDisconnect(reason: "Windows 客户端已手动退出")
+        case .keyMapRequest:
+            let values = payload.map(Int.init)
+            if ModifierMap.valid(values) { onKeyMap?(values) }
         case .layoutRequest:
             if payload.count == 1, let side = payload.first, side <= 1 { onLayoutRequest?(side == 1) }
         case .mouseStatus:
@@ -286,14 +290,14 @@ final class NetworkBridge: @unchecked Sendable {
     }
 
     func sendHello() {
-        let hello = HelloPayload(role: "mac", host: Host.current().localizedName ?? "MacBook", version: "1.6.3")
+        let hello = HelloPayload(role: "mac", host: Host.current().localizedName ?? "MacBook", version: "1.7.0")
         if let data = try? JSONEncoder().encode(hello) {
             sendFrame(type: .hello, payload: data)
         }
     }
 
-    func sendStateSync(mode: DisplayMode, lidOpen: Bool, focus: FocusHost, kvmEnabled: Bool, displayStatus: String, externalLeft: Bool, macMouse: String) {
-        let payload = StateSyncPayload(mode: mode.rawValue, lidOpen: lidOpen, focus: focus.rawValue, kvmEnabled: kvmEnabled, displayStatus: displayStatus, externalLeft: externalLeft, macMouse: macMouse)
+    func sendStateSync(mode: DisplayMode, lidOpen: Bool, focus: FocusHost, kvmEnabled: Bool, displayStatus: String, externalLeft: Bool, macMouse: String, keyMap: [Int]) {
+        let payload = StateSyncPayload(mode: mode.rawValue, lidOpen: lidOpen, focus: focus.rawValue, kvmEnabled: kvmEnabled, displayStatus: displayStatus, externalLeft: externalLeft, macMouse: macMouse, keyMap: keyMap)
         if let data = try? JSONEncoder().encode(payload) {
             sendFrame(type: .stateSync, payload: data)
         }

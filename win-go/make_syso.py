@@ -19,11 +19,11 @@ def version_resource():
             data = aligned(data) + child
         return struct.pack('<H', len(data)) + data[2:]
     values = dict(FileDescription="DeskBridge Windows",ProductName="DeskBridge",
-                  FileVersion="1.6.3.0",ProductVersion="1.6.3")
+                  FileVersion="1.7.0.0",ProductVersion="1.7.0")
     strings = block('040904B0', children=[block(k,wide(v),text=True) for k,v in values.items()], text=True)
     translation = block('Translation', struct.pack('<HH',0x0409,1200))
-    ver = (1 << 16) | 6
-    fixed = struct.pack('<13I',0xFEEF04BD,0x10000,ver,3<<16,ver,3<<16,63,0,0x40004,1,0,0,0)
+    ver = (1 << 16) | 7
+    fixed = struct.pack('<13I',0xFEEF04BD,0x10000,ver,0,ver,0,63,0,0x40004,1,0,0,0)
     return block('VS_VERSION_INFO',fixed,[block('StringFileInfo',children=[strings],text=True),
                                            block('VarFileInfo',children=[translation],text=True)])
 

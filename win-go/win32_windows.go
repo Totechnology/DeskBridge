@@ -509,8 +509,11 @@ func injectKeyEvent(hid uint16, isDown bool) {
 		return
 	}
 	var flags uint32
+	if hid == 0xe4 || hid == 0xe6 || hid == 0xe3 || hid == 0xe7 || (hid >= 0x4a && hid <= 0x52) {
+		flags |= 1
+	}
 	if !isDown {
-		flags = KEYEVENTF_KEYUP
+		flags |= KEYEVENTF_KEYUP
 	}
 	in := INPUT_KEYBD_WRAP{
 		Type: INPUT_KEYBOARD,

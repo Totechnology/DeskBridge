@@ -53,8 +53,8 @@ test('repo normalization accepts URL and owner/name forms', () => {
   assert.throws(() => config.normalizeRepo('bad'), /owner\/name/);
 });
 
-test('1.6.3 ships pinned installer digests for both platforms', () => {
-  assert.equal(manifest.VERSION, '1.6.3');
+test('1.7.0 ships pinned installer digests for both platforms', () => {
+  assert.equal(manifest.VERSION, '1.7.0');
   for (const kind of ['dmg', 'setup-exe', 'portable-exe']) {
     const name = manifest.assetName(manifest.VERSION, kind);
     assert.match(manifest.expectedSha256(manifest.VERSION, name), /^[a-f0-9]{64}$/);

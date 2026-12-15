@@ -102,6 +102,7 @@ enum ProtocolMsgType: UInt8, Sendable {
     case switchModeReq = 0x08
     case layoutRequest = 0x09
     case mouseStatus = 0x0A
+    case keyMapRequest = 0x0B
     case mouseMoveRel = 0x10
     case mouseButton = 0x11
     case mouseScroll = 0x12
@@ -131,6 +132,7 @@ struct StateSyncPayload: Codable, Sendable {
     let displayStatus: String
     var externalLeft: Bool?
     var macMouse: String?
+    var keyMap: [Int]?
 }
 
 struct FocusChangePayload: Codable, Sendable {
@@ -218,6 +220,7 @@ enum HIDKeyMap {
         0x6D: 0x43, // F10
         0x67: 0x44, // F11
         0x6F: 0x45, // F12
+        0x73: 0x4A, 0x74: 0x4B, 0x77: 0x4D, 0x79: 0x4E,
         0x75: 0x4C, // Forward Delete
         0x7C: 0x4F, // Right Arrow
         0x7B: 0x50, // Left Arrow
@@ -271,5 +274,30 @@ struct FileOffer: Sendable {
         ticket = withUnsafeBytes(of: UUID().uuid) { Data($0) }
         let json = try JSONEncoder().encode(FileHeaderPayload(fileName: name, fileSize: size))
         header = withUnsafeBytes(of: UInt32(json.count).bigEndian) { Data($0) } + json
+    }
+}
+ 
+struct ModifierMap: Equatable, Sendable {
+    static let defaults = [0,1,3,2]
+    let values: [Int]
+    static func valid(_ v: [Int]) -> Bool { v.count == 4 && v.sorted() == [0,1,2,3] }
+    init(_ v: [Int] = defaults) { values = Self.valid(v) ? v : Self.defaults }
+    func assign(_ i: Int, to j: Int) -> [Int] {
+        var v = values
+        if let other = v.firstIndex(of: j) { v.swapAt(i, other) }
+        return v
+    }
+    static func bit(_ h: UInt16) -> UInt8 {
+        (224...231).contains(h) ? 1 << (h & 3) : 0
+    }
+    func key(_ h: UInt16, inverse: Bool = false) -> UInt16 {
+        guard Self.bit(h) != 0 else { return h }
+        let i = Int(h & 3)
+        return (h & ~3) | UInt16(inverse ? values.firstIndex(of: i)! : values[i])
+    }
+    func flags(_ m: UInt8, inverse: Bool = false) -> UInt8 {
+        var result: UInt8 = 0
+        for h in UInt16(224)...231 where m & Self.bit(h) != 0 { result |= Self.bit(key(h, inverse: inverse)) }
+        return result
     }
 }

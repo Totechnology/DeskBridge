@@ -45,7 +45,7 @@ var (
 )
 
 const (
-	canvasWidth  = 844
+	canvasWidth  = 844 + sidebar
 	canvasHeight = 670
 	buttonStyle  = 0x0001000B // WS_TABSTOP | BS_OWNERDRAW
 )
@@ -92,6 +92,19 @@ func (a *App) buildControls() {
 		return h
 	}
 	a.buttons = map[uint32]uintptr{}
+	for i, t := range sections {
+		buttonText[3000+uint32(i)] = t
+	}
+	for i := 0; i < 16; i++ {
+		buttonText[3100+uint32(i)] = macLabels[i%4]
+	}
+	buttonText[3120] = "恢复默认"
+	buttonText[3121] = "收回键鼠控制"
+	for id, t := range buttonText {
+		if id >= 3000 {
+			a.buttons[id] = create("BUTTON", t, buttonStyle, uintptr(id), a.fontBody)
+		}
+	}
 	for _, id := range []uint32{idWin, idMac, idBtnSendFile, idBtnApplyIP, idChkAutoStart} {
 		a.buttons[id] = create("BUTTON", buttonText[id], buttonStyle, uintptr(id), a.fontBody)
 	}
@@ -110,16 +123,7 @@ func (a *App) layout() {
 	var b rect
 	getClientRect.Call(a.hwnd, uintptr(unsafe.Pointer(&b)))
 	w, h := max(canvasWidth, b.right), max(canvasHeight, b.bottom)
-	move := func(hw uintptr, x, y, width, height int32) {
-		moveWindow.Call(hw, uintptr(x), uintptr(y), uintptr(width), uintptr(height), 1)
-	}
-	move(a.buttons[idWin], w-320, 93, 132, 44)
-	move(a.buttons[idMac], w-180, 93, 132, 44)
-	move(a.buttons[idBtnSendFile], w/2-148, 427, 96, 36)
-	move(a.buttons[idBtnApplyIP], w-128, 450, 80, 32)
-	move(a.buttons[idChkAutoStart], w-194, 515, 148, 28)
-	move(a.txtMacIP, w/2+35, 457, w/2-180, 21)
-	move(a.listLog, 46, 554, w-92, h-600)
+	a.settingsLayout(w-sidebar, h)
 	a.refreshUI()
 }
 func (a *App) refreshUI() {
@@ -150,6 +154,18 @@ func (a *App) drawButton(d *drawItem) {
 		return
 	}
 	bg, fg := rgb(45, 57, 78), ink
+	if d.id >= 3000 && d.id < 3005 {
+		bg = panel
+		fg = dim
+		if int(d.id)-3000 == a.page {
+			bg = rgb(46, 77, 120)
+			fg = ink
+		}
+	}
+	if d.id >= 3100 && d.id < 3116 && a.mapping[(d.id-3100)/4] == byte(d.id%4) {
+		bg = blue
+		fg = panel
+	}
 	if d.id == idBtnSendFile || (d.id == idWin && a.mode == "win") {
 		bg, fg = blue, rgb(8, 29, 45)
 	}
@@ -181,10 +197,10 @@ func (a *App) paint(hwnd uintptr) {
 	bmp, _, _ := compatibleBitmap.Call(target, uintptr(w), uintptr(h))
 	old, _, _ := selectObj.Call(dc, bmp)
 	fillRect.Call(dc, uintptr(unsafe.Pointer(&b)), a.bgBrush)
-	drawIcon.Call(dc, 26, 16, a.hIcon, 32, 32, 0, 0, 3)
-	label(dc, a.fontTitle, ink, box(68, 13, 145, 36), "DeskBridge", 0)
-	label(dc, a.fontMono, dim, box(207, 16, 105, 32), "v1.6.3", 0)
-
+	a.drawSide(dc, h)
+	origin.Call(dc, sidebar, 0, 0)
+	w -= sidebar
+	label(dc, a.fontTitle, ink, box(24, 12, w-286, 39), sections[a.page], 0)
 	online := a.lan.IsConnected() && a.synced
 	status, dot := "正在查找 Mac", amber
 	title, sub, accent := "Windows 模式", "外接显示器  ·  DisplayPort", blue
@@ -215,11 +231,19 @@ func (a *App) paint(hwnd uintptr) {
 			accent = amber
 		}
 	} else {
-		title, sub = "等待连接", "可在下方填写 Mac 的局域网地址"
+		title, sub = "等待连接", "请在总览填写 Mac 的局域网地址"
 	}
 	pill(dc, box(w-239, 27, 9, 9), 5, dot, dot)
 	label(dc, a.fontBody, dim, box(w-220, 17, 196, 28), status, 0)
 
+	if a.page == 3 {
+		title = "桌面快传"
+		sub = a.fileText
+	}
+	if a.page == 4 {
+		title = "关机回切与诊断"
+		sub = "退出或关机时通知 Mac 切回 HDMI"
+	}
 	hero := rgb(28, 43, 65)
 	pill(dc, box(24, 64, w-48, 100), 16, hero, rgb(53, 78, 107))
 	// Monitor glyph with the same blue / indigo mode accents as macOS.
@@ -230,19 +254,32 @@ func (a *App) paint(hwnd uintptr) {
 	label(dc, a.fontTitle, ink, box(140, 78, w-475, 38), title, 0)
 	label(dc, a.fontBody, accent, box(140, 118, w-475, 26), sub, 0)
 	for i, m := range [][2]string{{"键鼠焦点", focus}, {"网络延迟", latency}, {"MacBook 屏盖", lid}} {
+		if i == 2 && (a.page == 1 || a.page == 2) {
+			continue
+		}
 		cw := (w - 72) / 3
 		x := 24 + int32(i)*(cw+12)
 		pill(dc, box(x, 174, cw, 72), 13, panel, stroke)
 		label(dc, a.fontBody, dim, box(x+20, 180, cw-40, 24), m[0], 0)
 		label(dc, a.fontTitle, ink, box(x+20, 204, cw-40, 36), m[1], 0)
 	}
-	a.drawLayout(dc, w)
-	a.drawTransfer(dc, w)
-	pill(dc, box(w/2+6, 402, w/2-30, 96), 13, panel, stroke)
-	label(dc, a.fontBody, ink, box(w/2+26, 415, w/2-66, 26), "Mac IP     ·     留空自动发现", 0)
-	pill(dc, box(w/2+26, 450, w/2-166, 32), 7, rgb(17, 23, 34), stroke)
-	pill(dc, box(24, 510, w-48, h-534), 13, panel, stroke)
-	label(dc, a.fontBody, ink, box(46, 517, w-270, 24), "活动记录", 0)
+	if a.page <= 2 {
+		a.drawLayout(dc, w)
+	}
+	if a.page == 0 || a.page == 3 {
+		a.drawTransfer(dc, w)
+		pill(dc, box(w/2+6, 402, w/2-30, 96), 13, panel, stroke)
+		label(dc, a.fontBody, ink, box(w/2+26, 415, w/2-66, 26), "Mac IP     ·     留空自动发现", 0)
+		pill(dc, box(w/2+26, 450, w/2-166, 32), 7, rgb(17, 23, 34), stroke)
+	}
+	a.drawExtra(dc, w, h)
+	if a.page != 0 && a.page != 3 && (a.hoverFiles || a.animating || a.fileBusy) {
+		// Position the transfer feedback over the header, clear of child controls.
+		origin.Call(dc, sidebar, ^uintptr(335), 0)
+		a.drawTransfer(dc, w)
+	}
+	origin.Call(dc, 0, 0, 0)
+	w += sidebar
 	bitBlt.Call(target, 0, 0, uintptr(w), uintptr(h), dc, 0, 0, 0x00CC0020)
 	selectObj.Call(dc, old)
 	deleteObj.Call(bmp)

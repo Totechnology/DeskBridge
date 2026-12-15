@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-/// Central 4-state coordinator & telemetry store for DeskBridge macOS v1.6.3.
+/// Central 4-state coordinator & telemetry store for DeskBridge macOS v1.7.0.
 @MainActor
 final class StateCoordinator: ObservableObject {
     private static let dpDefaultsKey = "DeskBridge.dpVCP"
@@ -17,6 +17,14 @@ final class StateCoordinator: ObservableObject {
     private var mousePoll: Task<Void, Never>?
     private var pendingFiles = [URL]()
     private var sending = false
+    @Published private(set) var mapping = ModifierMap()
+    func changeKeys(_ values: [Int]) {
+        guard ModifierMap.valid(values) else { return }
+        mapping = ModifierMap(values)
+        input.mapping = mapping
+        if !NetworkBridge.isTestMode { UserDefaults.standard.set(values, forKey: "DeskBridge.keys") }
+        syncStateToWindows()
+    }
 
     func setLayout(externalLeft left: Bool) {
         if left != externalLeft {
@@ -132,6 +140,10 @@ final class StateCoordinator: ObservableObject {
         externalLeft = UserDefaults.standard.bool(forKey: "DeskBridge.externalLeft")
         displayManager.externalLeft = externalLeft
         input.externalLeft = externalLeft
+        if !NetworkBridge.isTestMode, let saved = UserDefaults.standard.array(forKey: "DeskBridge.keys") as? [Int] {
+            mapping = ModifierMap(saved)
+            input.mapping = mapping
+        }
         lidOpen = LidMonitor.readLidOpenState()
         accessibilityGranted = InputController.hasAccessibilityPermission()
 
@@ -167,9 +179,9 @@ final class StateCoordinator: ObservableObject {
         launchAtLoginEnabled = LaunchAgentManager.isEnabled
 
         if let port = edid.detectedHDMIPort {
-            addLog("SYS", "DeskBridge v1.6.3 已启动 · 识别显示器 \(edid.modelName) 接入 HDMI \(port) (VCP 0x\(String(format: "%02X", hdmiInputCode)))")
+            addLog("SYS", "DeskBridge v1.7.0 已启动 · 识别显示器 \(edid.modelName) 接入 HDMI \(port) (VCP 0x\(String(format: "%02X", hdmiInputCode)))")
         } else {
-            addLog("SYS", "DeskBridge v1.6.3 已启动 · 常驻后台 · 开机自启：\(launchAtLoginEnabled ? "已开启" : "未开启")")
+            addLog("SYS", "DeskBridge v1.7.0 已启动 · 常驻后台 · 开机自启：\(launchAtLoginEnabled ? "已开启" : "未开启")")
         }
 
         addLog("MAC", dispInfo.diagnostics)
@@ -264,6 +276,9 @@ final class StateCoordinator: ObservableObject {
                 guard let self, self.winOnline else { return }
                 self.winMouse = status
             }
+        }
+        network.onKeyMap = { [weak self] values in
+            DispatchQueue.main.async { self?.changeKeys(values) }
         }
         network.onLayoutRequest = { [weak self] left in
             DispatchQueue.main.async {
@@ -718,7 +733,7 @@ final class StateCoordinator: ObservableObject {
 
     func syncStateToWindows() {
         guard winOnline else { return }
-        network.sendStateSync(mode: mode, lidOpen: lidOpen, focus: focus, kvmEnabled: kvmEnabled && (accessibilityGranted || NetworkBridge.isTestMode), displayStatus: displayStatus, externalLeft: externalLeft, macMouse: macMouse)
+        network.sendStateSync(mode: mode, lidOpen: lidOpen, focus: focus, kvmEnabled: kvmEnabled && (accessibilityGranted || NetworkBridge.isTestMode), displayStatus: displayStatus, externalLeft: externalLeft, macMouse: macMouse, keyMap: mapping.values)
     }
 
     func showTransfer(_ state: FileTransferState) {

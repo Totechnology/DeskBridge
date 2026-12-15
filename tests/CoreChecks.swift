@@ -145,6 +145,43 @@ struct CoreChecks {
         checkDesktopAndMouse()
         try checkAutomaticDrop()
         try checkWindowsFrames()
+        let original = ModifierMap()
+        precondition(original.key(226) == 227 && original.key(231) == 230)
+        precondition(original.flags(6) == 10 && original.flags(9) == 5)
+        precondition(original.key(224) == 224 && original.key(229) == 229)
+        precondition(original.key(6) == 6)
+        var count = 0
+        for a in 0...3 { for b in 0...3 { for c in 0...3 { for d in 0...3 {
+            let v = [a,b,c,d]
+            if !ModifierMap.valid(v) { continue }
+            count += 1
+            let map = ModifierMap(v)
+            for key in UInt16(224)...231 {
+                precondition(map.key(map.key(key), inverse: true) == key)
+                precondition(map.key(key) / 4 == key / 4)
+                precondition(map.flags(ModifierMap.bit(key)) == ModifierMap.bit(map.key(key)))
+            }
+            for f in UInt8(0)...15 { precondition(map.flags(map.flags(f), inverse: true) == f) }
+        }}}}
+        precondition(count == 24)
+        print("PASS all 24 modifier permutations, left/right and 16 flag combinations")
+        let input = InputController()
+        input.updateRouting(forwardToWin: false, allowEdgeCrossing: false, acceptRemote: true)
+        var events: [(CGEventType,Int64,CGEventFlags)] = []
+        input.keyObserver = { events.append(($0.type, $0.getIntegerValueField(.keyboardEventKeycode), $0.flags)) }
+        input.injectKeyEvent(hidUsage: 226, isDown: true, modifiers: 4)
+        input.injectKeyEvent(hidUsage: 225, isDown: true, modifiers: 6)
+        input.injectKeyEvent(hidUsage: 6, isDown: true, modifiers: 0)
+        precondition(events.count == 3 && events[0].0 == .flagsChanged && events[0].1 == 55)
+        precondition(events[2].0 == .keyDown && events[2].1 == 8 && events[2].2.contains([.maskCommand, .maskShift]))
+        input.mapping = ModifierMap([0,1,2,3])
+        input.updateRouting(forwardToWin: false, allowEdgeCrossing: false, acceptRemote: false)
+        precondition(events.count == 6 && events[3].0 == .keyUp && events[5].1 == 55 && events[5].2.isEmpty)
+        input.updateRouting(forwardToWin: false, allowEdgeCrossing: false, acceptRemote: true)
+        input.injectKeyEvent(hidUsage: 226, isDown: true, modifiers: 4)
+        precondition(events.last?.1 == 58 && events.last?.2.contains(.maskAlternate) == true)
+        input.stop()
+        print("PASS native CGEvent Alt+Shift+C, held mapping, focus loss, release and remap without posting")
         let app = StateCoordinator()
         app.sendFiles([URL(fileURLWithPath: "/test")])
         precondition(app.fileTransfer.succeeded == false && !app.fileTransfer.isActive)
@@ -156,9 +193,16 @@ struct CoreChecks {
             for byte in frame { net.consume(Data([byte])) }
             try await Task.sleep(for: .milliseconds(10))
         }
-        try await receive(1, #"{"role":"win","host":"TEST","version":"1.6.3"}"#)
+        try await receive(1, #"{"role":"win","host":"TEST","version":"1.7.0"}"#)
         precondition(app.winOnline && app.mode == .win && app.focus == .win)
         print("PASS fragmented HELLO & automatic takeover")
+        try await receive(11, "\u{3}\u{1}\u{0}\u{2}")
+        precondition(app.input.mapping.values == [3,1,0,2])
+        try await receive(11, "\u{3}\u{1}\u{0}\u{0}")
+        precondition(app.mapping.values == [3,1,0,2])
+        app.changeKeys(ModifierMap.defaults)
+        precondition(app.input.mapping == original)
+        print("PASS Windows mapping request, malformed input and Mac reset")
         try await receive(9, "\u{1}")
         try await receive(10, "蓝牙")
         precondition(app.externalLeft && app.input.externalLeft && app.displayManager.externalLeft && app.winMouse == "蓝牙")
@@ -228,13 +272,13 @@ struct CoreChecks {
         for t in 1...3 { app.simulateDisplayPoll(tick: t, ready: true) }
         precondition(app.mode == .mac && app.displayStatus.contains("未读回"))
         app.handleWindowsOffline(reason:"exit",shouldFallbackMonitor:false)
-        try await receive(1, #"{"role":"win","host":"TEST","version":"1.6.3"}"#)
+        try await receive(1, #"{"role":"win","host":"TEST","version":"1.7.0"}"#)
         precondition(app.winOnline && app.mode == .mac && app.focus == .mac)
         print("PASS accepted but unreadable HDMI, manual Mac preference on reconnect")
         try await receive(8, "win")
         app.handleWindowsOffline(reason:"exit",shouldFallbackMonitor:false)
         precondition(!app.winOnline && app.winMouse == "主机离线" && app.mode == .win && app.focus == .mac)
-        try await receive(1, #"{"role":"win","host":"TEST","version":"1.6.3"}"#)
+        try await receive(1, #"{"role":"win","host":"TEST","version":"1.7.0"}"#)
         try await receive(6,"")
         precondition(!app.winOnline && app.mode == .mac && app.focus == .mac)
         print("PASS unknown source, tray exit, reconnect & shutdown")

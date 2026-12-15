@@ -9,10 +9,10 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 mac = root / 'mac/dist'
 win = root / 'win/dist'
-dmg = mac / 'DeskBridge-1.6.3-arm64.dmg'
+dmg = mac / 'DeskBridge-1.7.0-arm64.dmg'
 app = mac / 'DeskBridge.app'
-exe = win / 'DeskBridgeWin-1.6.3.exe'
-setup = win / 'DeskBridgeWin-Setup-1.6.3.exe'
+exe = win / 'DeskBridgeWin-1.7.0.exe'
+setup = win / 'DeskBridgeWin-Setup-1.7.0.exe'
 
 
 def check_pe(path):
@@ -47,9 +47,9 @@ def check_pe(path):
     start = offset(u32(entry))
     version = data[start:start+u32(entry+4)]
     assert version[6:36].decode("utf-16le").rstrip('\0') == "VS_VERSION_INFO"
-    assert struct.unpack_from('<6I', version,40) == (0xFEEF04BD,0x10000,0x10006,196608,0x10006,196608)
-    assert '1.6.3'.encode('utf-16le') in version
-    print('PASS Windows GUI x64, icons and product version 1.6.3', path.name)
+    assert struct.unpack_from('<6I', version,40) == (0xFEEF04BD,0x10000,0x10007,0,0x10007,0)
+    assert '1.7.0'.encode('utf-16le') in version
+    print('PASS Windows GUI x64, icons and product version 1.7.0', path.name)
     return data
 
 
@@ -59,11 +59,11 @@ assert payload in installer and payload == (win/'DeskBridgeWin.exe').read_bytes(
 assert payload == (root/'win-go/installer/payload/DeskBridgeWin.exe').read_bytes()
 print('PASS the installer embeds the exact portable executable')
 info = plistlib.loads((app/'Contents/Info.plist').read_bytes())
-assert info['CFBundleShortVersionString'] == '1.6.3' and info['CFBundleVersion'] == '163'
+assert info['CFBundleShortVersionString'] == '1.7.0' and info['CFBundleVersion'] == '170'
 binary = app/'Contents/MacOS/DeskBridge'
 assert subprocess.check_output(['lipo', '-archs', binary]).strip() == b'arm64'
 assert info['LSMinimumSystemVersion'] == '14.0'
-print('PASS Mac arm64, version 1.6.3 build 163, minimum OS 14.0')
+print('PASS Mac arm64, version 1.7.0 build 170, minimum OS 14.0')
 subprocess.run(['codesign','--verify','--strict','--deep',app],check=True)
 subprocess.run(['hdiutil','verify',dmg],check=True,stdout=subprocess.DEVNULL)
 with tempfile.TemporaryDirectory() as directory:

@@ -16,7 +16,7 @@ Every message is length-prefixed in big-endian:
 ### Message Types
 | Code | Name | Direction | Payload |
 | :--- | :--- | :--- | :--- |
-| `0x01` | `HELLO` | Both | UTF-8 JSON `{ "role": "mac"\|"win", "host": "...", "version": "1.6.3" }` |
+| `0x01` | `HELLO` | Both | UTF-8 JSON `{ "role": "mac"\|"win", "host": "...", "version": "1.7.0" }` |
 | `0x02` | `PING` | Both | 8-byte int64 timestamp (ms) |
 | `0x03` | `PONG` | Both | Echoed 8-byte int64 timestamp (ms) |
 | `0x04` | `STATE_SYNC` | Mac → Win | UTF-8 JSON `{ "mode": "win"\|"mac", "lidOpen": bool, "focus": "win"\|"mac", "kvmEnabled": bool, "displayStatus": string, "externalLeft": bool, "macMouse": string }` |
@@ -26,6 +26,7 @@ Every message is length-prefixed in big-endian:
 | `0x08` | `SWITCH_MODE_REQ` | Win → Mac | UTF-8 `win` or `mac` |
 | `0x09` | `LAYOUT_REQUEST` | Win → Mac | One byte, 1 places the external display on the left, 0 on the right. Mac echoes the result in STATE_SYNC. |
 | `0x0A` | `MOUSE_STATUS` | Win → Mac | UTF-8 transport summary sent on connect and when the OS reports changes. No serial numbers. |
+| `0x0B` | `KEY_MAP_REQUEST` | Win → Mac | Four bytes, a permutation of 0..3. Mac echoes the effective mapping as keyMap in STATE_SYNC. |
 | `0x10` | `MOUSE_MOVE_REL` | Both | 8 bytes: `int32 dx`, `int32 dy` (big-endian) |
 | `0x11` | `MOUSE_BUTTON` | Both | 2 bytes: `uint8 button` (0=left, 1=right, 2=middle), `uint8 isDown` (0/1) |
 | `0x12` | `MOUSE_SCROLL` | Both | 8 bytes: `int32 dx`, `int32 dy` (big-endian) |
@@ -47,4 +48,8 @@ A successful report requires a matching readback. For HDMI values ≥ 17, Window
 3. Sender streams exact `fileSize` raw bytes.
 4. Receiver saves to `~/Desktop/<fileName>` (Mac) or `<Windows Desktop>\<fileName>` (Win) and responds with 1 byte `0x06` (ACK).
 
-Version 1.6.3 limits incoming desktop files to the IP of the connected control peer. This does not authenticate the peer. Use a trusted LAN only. A sender must receive ACK and account for the full byte count before indicating success.
+Version 1.7.0 limits incoming desktop files to the IP of the connected control peer. This does not authenticate the peer. Use a trusted LAN only. A sender must receive ACK and account for the full byte count before indicating success.
+
+## Modifier mapping (1.7.0)
+
+KEY_EVENT carries Windows HID positions in both directions. Bits 0 to 3 represent Ctrl, Shift, Alt, Win after the transition. Mac maps those positions to Control, Shift, Option, Command using [0,1,3,2] by default and applies the inverse on return. Both sides retain left and right positions. Windows stores offline requests until acknowledged. macOS owns the active mapping.

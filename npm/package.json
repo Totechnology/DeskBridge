@@ -1,6 +1,6 @@
 {
   "name": "deskbridge",
-  "version": "1.6.3",
+  "version": "1.7.0",
   "description": "One-command installer for DeskBridge - share one monitor, keyboard, mouse and clipboard between macOS and Windows over LAN.",
   "license": "MIT",
   "author": "Gong Chenyu",

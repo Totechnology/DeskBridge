@@ -29,11 +29,15 @@ const (
 )
 
 type App struct {
-	lan         *LanClient
-	mutexHandle uintptr
-	hInst       uintptr
-	hwnd        uintptr
-	hIcon       uintptr
+	page                     int
+	mapping                  [4]byte
+	pendingMap, mapSupported bool
+	outgoing, incoming       heldKeys
+	lan                      *LanClient
+	mutexHandle              uintptr
+	hInst                    uintptr
+	hwnd                     uintptr
+	hIcon                    uintptr
 
 	// UI handles
 	buttons                      map[uint32]uintptr
@@ -165,13 +169,14 @@ func (a *App) run() {
 	a.hwnd, _, _ = procCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(clsName)),
-		uintptr(unsafe.Pointer(u16("DeskBridge 1.6.3   ·   Windows 控制台"))),
+		uintptr(unsafe.Pointer(u16("DeskBridge 1.7.0   ·   Windows 控制台"))),
 		winStyle,
 		0x80000000, 0x80000000, uintptr(size.right-size.left), uintptr(size.bottom-size.top),
 		0, 0, a.hInst, 0,
 	)
 
 	a.loadLayout()
+	a.loadKeys()
 	a.buildControls()
 	a.addTrayIcon()
 	a.enableDrops()
@@ -188,7 +193,7 @@ func (a *App) run() {
 	if isAutoStartRegistered() {
 		autoState = "已开启"
 	}
-	a.appendLog("SYS", fmt.Sprintf("DeskBridge Win v1.6.3 已启动 · 开机自启：%s · 正在极速连接 MacBook...", autoState))
+	a.appendLog("SYS", fmt.Sprintf("DeskBridge Win v1.7.0 已启动 · 开机自启：%s · 正在极速连接 MacBook...", autoState))
 	a.refreshUI()
 
 	if !isMinimizedLaunch() {
@@ -237,7 +242,7 @@ func (a *App) addTrayIcon() {
 		UCallbackMessage: WM_APP_TRAY,
 		HIcon:            a.hIcon,
 	}
-	copy(nid.SzTip[:], syscall.StringToUTF16("DeskBridge Win 1.6.3 · 右键可设置自启或彻底退出"))
+	copy(nid.SzTip[:], syscall.StringToUTF16("DeskBridge Win 1.7.0 · 右键可设置自启或彻底退出"))
 	procShellNotifyIconW.Call(NIM_ADD, uintptr(unsafe.Pointer(&nid)))
 }
 
@@ -260,6 +265,7 @@ func (a *App) wireLan() {
 		a.postUI(func() {
 			a.lan.SendFrame(buildFrame(MsgMouseStatus, []byte(a.winMouse)))
 			a.requestPendingSide()
+			a.mapSupported = false
 			a.refreshUI()
 		})
 	}
@@ -286,6 +292,7 @@ func (a *App) wireLan() {
 	a.lan.OnStateSync = func(st StateSyncPayload) {
 		a.postUI(func() {
 			a.synced = true
+			a.syncKeys(st.KeyMap)
 			a.kvm = (st.KVM == nil || *st.KVM) && a.mouseHook != 0
 			a.mode, a.lidOpen, a.focus = st.Mode, st.LidOpen, st.Focus
 			a.displayStatus = st.Status
@@ -349,6 +356,7 @@ func (a *App) wireLan() {
 	a.lan.OnKeyEvent = func(hid uint16, down bool) {
 		a.postUI(func() {
 			if a.acceptInput() {
+				a.incoming.change(hid, down)
 				injectKeyEvent(hid, down)
 			}
 		})
@@ -393,6 +401,12 @@ func (a *App) updateRouting() {
 		procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
 		a.anchorX.Store(pt.X)
 		a.anchorY.Store(pt.Y)
+	}
+	if !fwd {
+		a.outgoing.release(a.lan.SendKeyEvent)
+	}
+	if fwd || !a.synced || !a.kvm || a.mode != "win" || a.focus != "win" {
+		a.clearIncoming()
 	}
 	a.forwardToMac.Store(fwd)
 	a.allowEdgeCross.Store(cross)
@@ -498,6 +512,8 @@ func (a *App) showMainWindow() {
 }
 
 func (a *App) quitCompletely() {
+	a.clearIncoming()
+	a.outgoing.release(a.lan.SendKeyEvent)
 	a.forwardToMac.Store(false)
 	a.allowEdgeCross.Store(false)
 	a.lan.SendAppExitSync()
@@ -527,6 +543,9 @@ func (a *App) cleanup() {
 }
 
 func (a *App) executeCommand(id uint16) {
+	if a.settingsCommand(int(id)) {
+		return
+	}
 	switch id {
 	case idWin, idMac:
 		if !a.lan.IsConnected() {
@@ -625,7 +644,7 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			return 1
 		}
 	case WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_LBUTTONUP, 0x215:
-		if a.screenDrag(msg, int32(int16(lParam)), int32(int16(lParam>>16))) {
+		if a.page <= 2 && a.screenDrag(msg, int32(int16(lParam))-sidebar, int32(int16(lParam>>16))) {
 			return 0
 		}
 	case 0x113:
@@ -677,6 +696,8 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 }
 
 func (a *App) releaseToWindowsLocal() {
+	a.outgoing.release(a.lan.SendKeyEvent)
+	a.clearIncoming()
 	a.forwardToMac.Store(false)
 	a.mu.Lock()
 	a.focus = "win"
@@ -776,29 +797,13 @@ func kbdHookProc(nCode int32, wParam, lParam uintptr) uintptr {
 			m := uint32(wParam)
 			isDown := m == WM_KEYDOWN || m == WM_SYSKEYDOWN
 			isUp := m == WM_KEYUP || m == WM_SYSKEYUP
-			if isDown && info.VkCode == 0x1B {
-				ctrlDown, _, _ := procGetAsyncKeyState.Call(0x11)
-				altDown, _, _ := procGetAsyncKeyState.Call(0x12)
-				if ctrlDown&0x8000 != 0 && altDown&0x8000 != 0 {
-					a.releaseToWindowsLocal()
-					return 1
-				}
+			if isDown && info.VkCode == 0x1b && a.outgoing.mods()&5 == 5 {
+				a.releaseToWindowsLocal()
+				return 1
 			}
 			if isDown || isUp {
-				if hid, ok := vkToHID[info.VkCode]; ok {
-					var mods byte
-					if s, _, _ := procGetAsyncKeyState.Call(0x11); s&0x8000 != 0 {
-						mods |= 0x01
-					}
-					if s, _, _ := procGetAsyncKeyState.Call(0x10); s&0x8000 != 0 {
-						mods |= 0x02
-					}
-					if s, _, _ := procGetAsyncKeyState.Call(0x12); s&0x8000 != 0 {
-						mods |= 0x04
-					}
-					if s, _, _ := procGetAsyncKeyState.Call(0x5B); s&0x8000 != 0 {
-						mods |= 0x08
-					}
+				if hid := physicalHID(info.VkCode, info.ScanCode, info.Flags); hid != 0 {
+					mods := a.outgoing.change(hid, isDown)
 					a.lan.SendKeyEvent(hid, isDown, mods)
 					return 1
 				}
